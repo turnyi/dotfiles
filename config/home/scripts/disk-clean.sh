@@ -119,12 +119,12 @@ clean_docker() {
   fi
   before="$(available_kb /)"
   docker image prune -f >/dev/null
-  docker builder prune -f --filter until=24h >/dev/null
+  docker builder prune -f --filter until=24h >/dev/null 2>&1 || true
   record "docker" "$(($(available_kb /) - before))"
 }
 
 clean_pnpm_store() {
-  local before
+  local before output
   if ! command -v pnpm >/dev/null; then
     report "pnpm store" "skipped: pnpm not found"
     return 0
@@ -138,8 +138,8 @@ clean_pnpm_store() {
     return 0
   fi
   before="$(available_kb /)"
-  (cd "$HOME" && pnpm store prune >/dev/null 2>&1) || {
-    report "pnpm store" "prune failed"
+  output="$(cd "$HOME" && pnpm store prune 2>&1)" || {
+    report "pnpm store" "prune failed: $(tr -s "[:space:]" " " <<<"$output" | grep -o "Failed.*" | cut -c1-220)"
     return 0
   }
   record "pnpm store" "$(($(available_kb /) - before))"
