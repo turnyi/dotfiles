@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily disk space cleanup (disk-clean.sh)
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/share/pnpm/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/scripts/disk-clean.sh
+Nice=19
+IOSchedulingClass=idle

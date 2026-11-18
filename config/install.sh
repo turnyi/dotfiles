@@ -129,6 +129,17 @@ for slot in centinel optitask; do
   fi
 done
 
+echo -e "\n🧹 Scheduling the daily disk cleanup..."
+mkdir -p "$CONFIG_DIR/systemd/user"
+for unit in disk-clean.service disk-clean.timer; do
+  ln -sfn "$CONFIG_PATH/systemd/user/$unit" "$CONFIG_DIR/systemd/user/$unit"
+done
+if systemctl --user daemon-reload && systemctl --user enable --now disk-clean.timer; then
+  echo "  ✅ disk-clean.timer → ~/scripts/disk-clean.sh daily at 04:30"
+else
+  echo "  ⚠️  disk-clean.timer not enabled — rerun: systemctl --user enable --now disk-clean.timer"
+fi
+
 # Clipboard sync between machines (see scripts/clipcascade.sh). It needs the
 # tailnet and, off the server host, ssh to it — so warn rather than fail.
 echo -e "\n📎 Setting up ClipCascade clipboard sync..."
