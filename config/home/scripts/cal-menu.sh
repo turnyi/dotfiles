@@ -50,10 +50,9 @@ PAST_GRACE=3600
 LOOKAHEAD=1800
 mkdir -p "$RUN_DIR"
 
-DIM="#7f8490"
-PEACH="#f39660"
-RED="#fc5d7c"
-GREEN="#9ed072"
+PEACH="yellow"
+RED="red"
+GREEN="green"
 
 ICON_CAL=$'\U000f00ed'
 ICON_MEET=$'\U000f0919'
@@ -61,6 +60,17 @@ ICON_FREE=$'\U000f1055'
 
 A_GREEN=$'\033[32m'; A_DIM=$'\033[90m'; A_BOLD=$'\033[1m'; A_BLUE=$'\033[34m'
 A_YEL=$'\033[33m'; A_RED=$'\033[31m'; A_RST=$'\033[0m'
+
+# GNU stat / date on Linux, BSD on macOS.
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+epoch_fmt() { date -d "@$1" "$2" 2>/dev/null || date -r "$1" "$2"; }
+days_ahead() { date -d "+$1 days" '+%Y-%m-%d' 2>/dev/null || date -v "+$1d" '+%Y-%m-%d'; }
+
+# Without an ics urls file or gcalcli there is nothing to fetch (the Mac, until
+# one is set up), so the bar stays silent instead of forking failed refreshes.
+has_source() {
+  grep -qE '^[^#]*https?://' "$ICS_URLS" 2>/dev/null || command -v gcalcli >/dev/null 2>&1
+}
 
 # Preferred source: secret-iCal URLs in ~/.config/gcal-ics/urls (no OAuth, any
 # number of accounts) via cal-ics-fetch.py, which emits the same TSV gcalcli
@@ -70,7 +80,11 @@ A_YEL=$'\033[33m'; A_RED=$'\033[31m'; A_RST=$'\033[0m'
 # publishes what succeeded, but keeps the error flag for the popup/segment.
 refresh() {
   exec 9>"$LOCK"
-  flock -n 9 || return 0
+  # flock is Linux only; on macOS refresh_bg_if_stale's start stamp is the
+  # only guard against overlapping fetches.
+  if command -v flock >/dev/null 2>&1; then
+    flock -n 9 || return 0
+  fi
   local tmp="$AGENDA.tmp" header="" ok=0 fail=0 f
   # Test for an actual URL, not just a non-empty file: a comments-only urls
   # file would otherwise win over the OAuth accounts and fetch nothing.
@@ -93,7 +107,7 @@ refresh() {
     [ -n "$data_home" ] && env_prefix=(env "XDG_DATA_HOME=$data_home")
     if timeout 60 "${env_prefix[@]}" gcalcli --nocolor agenda --tsv \
         --details url --details conference --details calendar --details id \
-        "$(date '+%Y-%m-%dT00:00')" "$(date -d '+7 days' '+%Y-%m-%d')" \
+        "$(date '+%Y-%m-%dT00:00')" "$(days_ahead 7)" \
         >"$tmp.one" 2>/dev/null; then
       # gcalcli cannot say which account a row came from, but RSVP and the
       # guest list have to run as that account, so tag every row here.
@@ -141,9 +155,15 @@ auth() {
 }
 
 refresh_bg_if_stale() {
-  local age=$((MAX_AGE + 1)) mtime
-  mtime=$(stat -c %Y "$AGENDA" 2>/dev/null) && age=$(($(date +%s) - mtime))
+  local age=$((MAX_AGE + 1)) stamp now
+  has_source || return 0
+  now=$(date +%s)
+  stamp=$(mtime "$AGENDA") && age=$((now - stamp))
   ((age > MAX_AGE)) || return 0
+  # The status line redraws every few seconds while a fetch can take a minute;
+  # one start per minute keeps redraws from stacking fetches.
+  stamp=$(mtime "$RUN_DIR/refresh-started") && ((now - stamp < 60)) && return 0
+  touch "$RUN_DIR/refresh-started"
   ("$SELF" --refresh </dev/null >/dev/null 2>&1 &)
 }
 
@@ -247,8 +267,10 @@ segment() {
   fi
   local state when title color
   IFS=$'\t' read -r state when title _ <<<"$(upcoming)"
+  # Nothing within the lookahead: just the calendar icon, so the bar shows the
+  # calendar is wired up without spending room on it.
   if [ -z "$state" ]; then
-    printf '#[fg=%s]%s#[fg=default]  ' "$DIM" "$ICON_FREE"
+    printf '#[fg=%s]%s#[fg=default]  ' "$GREEN" "$ICON_FREE"
     return 0
   fi
   case "$state" in
@@ -309,9 +331,9 @@ feed() {
   while IFS=$'\t' read -r s e allday url acct cal evid title; do
     # Fields 3-5 are the handle g/n/i need; --with-nth=2 keeps them off screen.
     meta="$acct	$cal	$evid"
-    if [ "$(date -d "@$s" +%Y-%m-%d)" = "$today" ]; then day="today "; else day=$(date -d "@$s" '+%a %d'); fi
+    if [ "$(epoch_fmt "$s" +%Y-%m-%d)" = "$today" ]; then day="today "; else day=$(epoch_fmt "$s" '+%a %d'); fi
     link=""; [ "$url" != "-" ] && link=" $A_BLUE$ICON_MEET$A_RST"
-    if ((allday)); then stamp="all-day    "; else stamp="$(date -d "@$s" +%H:%M)–$(date -d "@$e" +%H:%M)"; fi
+    if ((allday)); then stamp="all-day    "; else stamp="$(epoch_fmt "$s" +%H:%M)–$(epoch_fmt "$e" +%H:%M)"; fi
     if ((e <= now)) && ((allday == 0)); then
       printf '%s\t%s%-6s %s %s%s\t%s\n' "${url:--}" "$A_DIM" "$day" "$stamp" "$title" "$A_RST" "$meta"
     elif ((s <= now)) && ((allday == 0)); then
