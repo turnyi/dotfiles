@@ -9,12 +9,12 @@
 # of once per window. New windows pick up their marks on the next refresh.
 #
 # Every state has its own glyph, so none depends on colour alone.
-# Claude panes:
-#   ? magenta block  agent asked you a question and is waiting on the answer
-#   ! red block      agent is blocked on a permission prompt
-#   󰔟 cyan           agent is working
-#   ✓ green          agent finished since you last looked at the window
-#   ✓ dim            agent finished and you have seen it (or no hook state)
+# Claude panes (Nerd Font glyphs):
+#   󰍡 magenta  agent asked you a question and is waiting on the answer
+#   󰌾 red      agent is blocked on a permission prompt
+#   󰑮 cyan     agent is working
+#   󰄬 green    agent finished since you last looked at the window
+#   󰄬 dim      agent finished and you have seen it (or no hook state)
 # Preferred source is the @claude_state pane option, stamped by
 # claude-hook-state.sh from Claude Code's own hooks — the only way to see the
 # attention states, since a pane waiting on an answer is indistinguishable from
@@ -24,9 +24,9 @@
 # spinner (U+2800-U+28FF) while it is WORKING and "✳" once it is IDLE.
 #
 # Ordinary panes:
-#   ● yellow     a command is running
-#   ! red block  a command is blocked reading the terminal (sudo password, [Y/n])
-#   ○ dim        shell prompt, nothing running
+#   󰐊 yellow    a command is running
+#   󰌾 red bold  a command is blocked reading the terminal (sudo password, [Y/n])
+#   󰘳 dim       shell prompt, nothing running
 #
 # "Seen" is the window's @seen_at stamp, refreshed here whenever the window is
 # the current one of a session with a focused client (focus-events is on, so
@@ -46,14 +46,14 @@
 # from #{pane_current_command} and Claude panes rely on @claude_state + title.
 set -u
 
-ASKING=' #[fg=magenta,reverse,bold]?#[noreverse,nobold,fg=default]'
-BLOCKED=' #[fg=red,reverse,bold]!#[noreverse,nobold,fg=default]'
-WORKING=$' #[fg=cyan]\U000f051f#[fg=default]'
-DONE=' #[fg=green]✓#[fg=default]'
-DONE_SEEN=' #[fg=brightblack]✓#[fg=default]'
-RUNNING=' #[fg=yellow]●#[fg=default]'
-PROMPT=' #[fg=red,reverse,bold]!#[noreverse,nobold,fg=default]'
-IDLE=' #[fg=brightblack]○#[fg=default]'
+ASKING=$' #[fg=magenta]\U000f0361#[fg=default]'
+BLOCKED=$' #[fg=red]\U000f033e#[fg=default]'
+WORKING=$' #[fg=cyan]\U000f046e#[fg=default]'
+DONE=$' #[fg=green]\U000f012c#[fg=default]'
+DONE_SEEN=$' #[fg=brightblack]\U000f012c#[fg=default]'
+RUNNING=$' #[fg=yellow]\U000f040a#[fg=default]'
+PROMPT=$' #[fg=red,bold]\U000f033e#[nobold,fg=default]'
+IDLE=$' #[fg=brightblack]\U000f0633#[fg=default]'
 
 HAS_PROC=""
 [ -d /proc/self ] && HAS_PROC=1
