@@ -70,13 +70,10 @@ _linear_store_hint() {
   fi
 }
 
-# Map a directory to the keyring slot holding its Linear key. optitask is the
-# default, so it also wins when a path matches both projects.
 _linear_slot_for_dir() {
   case "${1:l}" in
-    *opti*)     print optitask ;;
-    *centinel*) print centinel ;;
-    *)          print optitask ;;
+    *opti*) print optitask ;;
+    *)      print centinel ;;
   esac
 }
 
@@ -102,11 +99,11 @@ claude() {
   fi
 
   key=$(_linear_key_lookup "$slot")
+  [[ -z "$key" && "$slot" != centinel ]] && key=$(_linear_key_lookup centinel)
   if [[ -z "$key" ]]; then
-    print -u2 "linear: no key for '$slot' — not launching without it"
-    print -u2 "linear: store it with: $(_linear_store_hint "$slot")"
-    print -u2 "linear: to launch anyway: LINEAR_SKIP=1 claude"
-    return 1
+    print -u2 "linear: no key stored, starting without Linear. store one with: $(_linear_store_hint centinel)"
+    command claude "$@"
+    return $?
   fi
 
   LINEAR_API_KEY="$key" command claude "$@"
