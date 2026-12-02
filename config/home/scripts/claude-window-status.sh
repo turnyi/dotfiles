@@ -99,6 +99,11 @@ claude_inferred() {
 
 plain_pane() {
   local cmd="$1" pid="$2" tty="$3" paneid="$4" stat tpgid fgcomm wchan fd0 tail2
+  # An ssh session is always "running"; a permanent dot on it is just noise.
+  if [ "$cmd" = ssh ]; then
+    mark=""
+    return
+  fi
   # No /proc (macOS): tmux's own foreground command is the only cheap signal.
   if [ -z "$HAS_PROC" ] || [ ! -r "/proc/$pid/stat" ]; then
     case "$cmd" in
