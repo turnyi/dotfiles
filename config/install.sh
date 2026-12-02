@@ -25,6 +25,12 @@ echo "🔧 Starting dotfiles setup (profile: $PROFILE)..."
 # process_path "$CONFIG_PATH" "$CONFIG_DIR" ".config"
 process_path "$HOME_SOURCE" "$HOME" "HOME"
 
+TPM="$HOME/.tmux/plugins/tpm/bin/install_plugins"
+if [ -x "$TPM" ] && command -v tmux >/dev/null; then
+  echo -e "\n🧩 Installing tmux plugins..."
+  "$TPM" >/dev/null && echo "  ✅ tmux plugins installed"
+fi
+
 if ! $DESKTOP; then
   echo -e "\n🖥️  Linking terminal configs..."
   mkdir -p "$CONFIG_DIR"
