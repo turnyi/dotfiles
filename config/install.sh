@@ -6,10 +6,21 @@ CONFIG_PATH="$DOTFILES_DIR/config/.config"
 HOME_SOURCE="$DOTFILES_DIR/config/home"
 CONFIG_DIR="$HOME/.config"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROFILE="${DOTFILES_PROFILE:-full}"
+
+case "$PROFILE" in
+full) DESKTOP=true PERSONAL=true ;;
+server-personal) DESKTOP=false PERSONAL=true ;;
+server-team) DESKTOP=false PERSONAL=false ;;
+*)
+  echo "unknown DOTFILES_PROFILE: $PROFILE (full | server-personal | server-team)" >&2
+  exit 1
+  ;;
+esac
 
 source "$SCRIPT_DIR/utils.sh"
 
-echo "🔧 Starting dotfiles setup..."
+echo "🔧 Starting dotfiles setup (profile: $PROFILE)..."
 
 # process_path "$CONFIG_PATH" "$CONFIG_DIR" ".config"
 process_path "$HOME_SOURCE" "$HOME" "HOME"
@@ -17,28 +28,32 @@ process_path "$HOME_SOURCE" "$HOME" "HOME"
 # Link the Rex config. Only init.lua: ~/.config/rex also holds files Rex writes
 # itself, so the directory can't be a symlink. Reload a running server with
 # `rex config reload`.
-echo -e "\n🦖 Linking Rex config..."
-mkdir -p "$CONFIG_DIR/rex"
-ln -sfn "$CONFIG_PATH/rex/init.lua" "$CONFIG_DIR/rex/init.lua"
-echo "  ✅ ~/.config/rex/init.lua → config/.config/rex/init.lua"
+if $DESKTOP; then
+  echo -e "\n🦖 Linking Rex config..."
+  mkdir -p "$CONFIG_DIR/rex"
+  ln -sfn "$CONFIG_PATH/rex/init.lua" "$CONFIG_DIR/rex/init.lua"
+  echo "  ✅ ~/.config/rex/init.lua → config/.config/rex/init.lua"
+fi
 
 # Link the global Claude Code instructions. Deliberately NOT under config/home:
 # process_directories rm -rf's each target dir before stowing, which would wipe
 # ~/.claude (settings.json, projects/, bookmarks.tsv) on every run.
-echo -e "\n🧠 Linking Claude Code instructions..."
-mkdir -p "$HOME/.claude"
-ln -sfn "$SCRIPT_DIR/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
-echo "  ✅ ~/.claude/CLAUDE.md → config/claude/CLAUDE.md"
+if $PERSONAL; then
+  echo -e "\n🧠 Linking Claude Code instructions..."
+  mkdir -p "$HOME/.claude"
+  ln -sfn "$SCRIPT_DIR/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+  echo "  ✅ ~/.claude/CLAUDE.md → config/claude/CLAUDE.md"
 
-# Link each skill individually — ~/.claude/skills also holds skills installed
-# by Claude itself (canvas, handoff), so the directory can't be a symlink.
-mkdir -p "$HOME/.claude/skills"
-for skill in "$SCRIPT_DIR"/claude/skills/*/; do
-  [ -d "$skill" ] || continue
-  name="$(basename "$skill")"
-  ln -sfn "${skill%/}" "$HOME/.claude/skills/$name"
-  echo "  ✅ ~/.claude/skills/$name → config/claude/skills/$name"
-done
+  # Link each skill individually — ~/.claude/skills also holds skills installed
+  # by Claude itself (canvas, handoff), so the directory can't be a symlink.
+  mkdir -p "$HOME/.claude/skills"
+  for skill in "$SCRIPT_DIR"/claude/skills/*/; do
+    [ -d "$skill" ] || continue
+    name="$(basename "$skill")"
+    ln -sfn "${skill%/}" "$HOME/.claude/skills/$name"
+    echo "  ✅ ~/.claude/skills/$name → config/claude/skills/$name"
+  done
+fi
 
 # Register the custom Claude Code status line (★ bookmark marker + dir ·
 # branch · model — see scripts/claude-statusline.sh, linked by the stow above)
@@ -97,37 +112,46 @@ echo "  ✅ PreToolUse/Notification/Stop/UserPromptSubmit/Session*/Subagent* →
 
 # Start every session in bypassPermissions. skipDangerousModePermissionPrompt
 # suppresses the confirmation dialog that mode otherwise shows on each startup.
-echo -e "\n🔓 Setting default permission mode..."
-tmp="$(mktemp)"
-jq '.permissions.defaultMode = "bypassPermissions"
-    | .skipDangerousModePermissionPrompt = true' \
-  "$CLAUDE_SETTINGS" >"$tmp" && mv "$tmp" "$CLAUDE_SETTINGS"
-echo "  ✅ permissions.defaultMode → bypassPermissions"
+if $PERSONAL; then
+  echo -e "\n🔓 Setting default permission mode..."
+  tmp="$(mktemp)"
+  jq '.permissions.defaultMode = "bypassPermissions"
+      | .skipDangerousModePermissionPrompt = true' \
+    "$CLAUDE_SETTINGS" >"$tmp" && mv "$tmp" "$CLAUDE_SETTINGS"
+  echo "  ✅ permissions.defaultMode → bypassPermissions"
 
-# Register the Linear MCP server. A single entry serves both workspaces: the
-# Authorization header is expanded from LINEAR_API_KEY at connect time, and
-# zsh/linear.zsh sets that per project directory. See that file for details.
-echo -e "\n📋 Registering Linear MCP server..."
-CLAUDE_JSON="$HOME/.claude.json"
-[ -s "$CLAUDE_JSON" ] || echo '{}' >"$CLAUDE_JSON"
-tmp="$(mktemp)"
-jq '.mcpServers.linear = {
-      type: "http",
-      url: "https://mcp.linear.app/mcp",
-      headers: {Authorization: "Bearer ${LINEAR_API_KEY}"}
-    }' "$CLAUDE_JSON" >"$tmp" && mv "$tmp" "$CLAUDE_JSON"
-echo "  ✅ mcpServers.linear → https://mcp.linear.app/mcp"
+  # Register the Linear MCP server. A single entry serves both workspaces: the
+  # Authorization header is expanded from LINEAR_API_KEY at connect time, and
+  # zsh/linear.zsh sets that per project directory. See that file for details.
+  echo -e "\n📋 Registering Linear MCP server..."
+  CLAUDE_JSON="$HOME/.claude.json"
+  [ -s "$CLAUDE_JSON" ] || echo '{}' >"$CLAUDE_JSON"
+  tmp="$(mktemp)"
+  jq '.mcpServers.linear = {
+        type: "http",
+        url: "https://mcp.linear.app/mcp",
+        headers: {Authorization: "Bearer ${LINEAR_API_KEY}"}
+      }' "$CLAUDE_JSON" >"$tmp" && mv "$tmp" "$CLAUDE_JSON"
+  echo "  ✅ mcpServers.linear → https://mcp.linear.app/mcp"
 
-# The API keys themselves are per-machine and live in the system keyring, not
-# in this repo. Warn rather than fail: the rest of the setup is still valid.
-for slot in centinel optitask; do
-  if secret-tool lookup linear "$slot" >/dev/null 2>&1; then
-    echo "  ✅ keyring: linear/$slot"
-  else
-    echo "  ⚠️  keyring: linear/$slot missing — run:"
-    echo "      secret-tool store --label=\"Linear ${slot}\" linear $slot"
+  # The API keys themselves are per-machine and live in the system keyring, not
+  # in this repo. Warn rather than fail: the rest of the setup is still valid.
+  if command -v secret-tool >/dev/null 2>&1; then
+    for slot in centinel optitask; do
+      if secret-tool lookup linear "$slot" >/dev/null 2>&1; then
+        echo "  ✅ keyring: linear/$slot"
+      else
+        echo "  ⚠️  keyring: linear/$slot missing — run:"
+        echo "      secret-tool store --label=\"Linear ${slot}\" linear $slot"
+      fi
+    done
   fi
-done
+fi
+
+if ! $DESKTOP; then
+  echo -e "\n✅ Dotfiles setup completed ($PROFILE)."
+  exit 0
+fi
 
 echo -e "\n🧹 Scheduling the daily disk cleanup..."
 mkdir -p "$CONFIG_DIR/systemd/user"
