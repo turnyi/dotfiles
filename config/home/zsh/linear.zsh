@@ -80,7 +80,8 @@ _linear_slot_for_dir() {
 # Wrap claude so LINEAR_API_KEY is resolved fresh at launch. The assignment is
 # scoped to the command, so the key never lingers in the interactive shell.
 claude() {
-  local slot key
+  local slot key linker="$HOME/Projects/Centinel/centinel-v2/scripts/devbox/sync.sh"
+  [[ -f "$linker" ]] && bash "$linker" link "$PWD" 2>/dev/null
   slot=$(_linear_slot_for_dir "$PWD")
 
   if [[ -z "$slot" ]]; then

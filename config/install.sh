@@ -136,6 +136,12 @@ if $PERSONAL; then
     "$CLAUDE_SETTINGS" >"$tmp" && mv "$tmp" "$CLAUDE_SETTINGS"
   echo "  ✅ permissions.defaultMode → bypassPermissions"
 
+  # Centinel sessions are shared between machines (centinel-v2 scripts/devbox/sync.sh),
+  # so one machine's 30-day transcript cleanup would delete them everywhere.
+  tmp="$(mktemp)"
+  jq '.cleanupPeriodDays = 3650' "$CLAUDE_SETTINGS" >"$tmp" && mv "$tmp" "$CLAUDE_SETTINGS"
+  echo "  ✅ cleanupPeriodDays → 3650"
+
   # Register the Linear MCP server. A single entry serves both workspaces: the
   # Authorization header is expanded from LINEAR_API_KEY at connect time, and
   # zsh/linear.zsh sets that per project directory. See that file for details.
@@ -165,6 +171,14 @@ if $PERSONAL; then
 fi
 
 if ! $DESKTOP; then
+  if $PERSONAL; then
+    echo -e "\n📎 Setting up ClipCascade clipboard sync (headless)..."
+    if bash "$HOME_SOURCE/scripts/clipcascade.sh" setup; then
+      echo "  ✅ ClipCascade ready"
+    else
+      echo "  ⚠️  ClipCascade setup failed — rerun: ~/scripts/clipcascade.sh setup"
+    fi
+  fi
   echo -e "\n✅ Dotfiles setup completed ($PROFILE)."
   exit 0
 fi
