@@ -24,9 +24,16 @@
 # registered list of directories, so new git worktrees are picked up with no
 # extra setup wherever they live.
 
-# Read a slot's key from whichever keyring this OS has.
+# Headless servers have no keyring daemon to unlock, so keys live in 0600
+# files there instead.
+_linear_file_store() {
+  [[ "$OSTYPE" != darwin* ]] && ! command -v secret-tool >/dev/null
+}
+
 _linear_key_lookup() {
-  if [[ "$OSTYPE" == darwin* ]]; then
+  if _linear_file_store; then
+    cat "$HOME/.config/linear/$1" 2>/dev/null
+  elif [[ "$OSTYPE" == darwin* ]]; then
     security find-generic-password -s linear -a "$1" -w 2>/dev/null
   else
     # A locked collection makes secret-tool wait for an unlock prompt that
@@ -39,6 +46,7 @@ _linear_key_lookup() {
 # Fail fast, with the fix, when the Linux keyring can't answer a lookup.
 _linear_keyring_ready() {
   [[ "$OSTYPE" == darwin* ]] && return 0
+  _linear_file_store && return 0
 
   if ! keyring-bus-up; then
     keyring-bus-hint
@@ -53,7 +61,9 @@ _linear_keyring_ready() {
 
 # Print the command that stores a key for the given slot.
 _linear_store_hint() {
-  if [[ "$OSTYPE" == darwin* ]]; then
+  if _linear_file_store; then
+    print "(umask 077; mkdir -p ~/.config/linear; read -rs 'k?Linear key: '; print -r -- \$k > ~/.config/linear/$1)"
+  elif [[ "$OSTYPE" == darwin* ]]; then
     print "security add-generic-password -s linear -a $1 -l \"Linear $1\" -w"
   else
     print "secret-tool store --label=\"Linear $1\" linear $1"
