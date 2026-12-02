@@ -25,6 +25,16 @@ echo "🔧 Starting dotfiles setup (profile: $PROFILE)..."
 # process_path "$CONFIG_PATH" "$CONFIG_DIR" ".config"
 process_path "$HOME_SOURCE" "$HOME" "HOME"
 
+if ! $DESKTOP; then
+  echo -e "\n🖥️  Linking terminal configs..."
+  mkdir -p "$CONFIG_DIR"
+  for entry in starship.toml nvim lazygit ccstatusline tmuxinator; do
+    [ -e "$CONFIG_PATH/$entry" ] || continue
+    ln -sfn "$CONFIG_PATH/$entry" "$CONFIG_DIR/$entry"
+    echo "  ✅ ~/.config/$entry → config/.config/$entry"
+  done
+fi
+
 # Link the Rex config. Only init.lua: ~/.config/rex also holds files Rex writes
 # itself, so the directory can't be a symlink. Reload a running server with
 # `rex config reload`.
