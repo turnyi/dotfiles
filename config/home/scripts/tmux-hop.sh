@@ -6,32 +6,33 @@
 #     1-9      switch to that row
 #     type     filter; enter picks the highlighted row
 #     a name that matches nothing + enter creates a local session
-#   󰍹 local sessions switch the client; 󰒋 host sessions open (or refocus) a
-#   local window running `ssh -t host tmux new -A -s NAME`.
+#
+# Never nests tmux. On macOS each kitty shell runs `tmux-hop.sh --loop`, which
+# owns the terminal: it attaches the local tmux, and picking a remote session
+# detaches that client so the loop can run `ssh -t host tmux new -A -s NAME`
+# in its place. When the remote client detaches (prefix d, or the switcher
+# keys there, which detach a client the loop started) the loop shows the same
+# list outside tmux; esc there goes back to the last local session.
 #
 # Hosts come from the @remote_hosts tmux option (space separated ssh aliases,
 # set per OS in .tmux.conf). A fresh ssh to a tailnet host takes seconds, so
 # the list opens instantly from the last fetch cached per host, then swaps in
 # a fresh one (reload-sync keeps the old rows until it lands). ssh runs
-# through a persistent ControlMaster, so after the first fetch a refresh
-# costs about half a second. An unreachable host drops out of the list; a
-# reachable one with no tmux server offers "main (new)".
-#
-# Remote windows are tagged @remote_host / @remote_target. .tmux.conf reads
-# those to drop the outer prefix while such a window is focused, so C-a and
-# the C-hjkl / popup keys reach the remote tmux as if you were sitting on it;
-# the switcher keys stay with the outer tmux and are the way back.
+# through a persistent ControlMaster, so after the first fetch a refresh, and
+# a hop, costs about half a second. An unreachable host drops out of the list;
+# a reachable one with no tmux server offers "main (new)".
 set -euo pipefail
 
 ICON_LOCAL="󰍹"
 ICON_REMOTE="󰒋"
 SEP=$'\t'
 CACHE_DIR="${TMPDIR:-/tmp}/tmux-hop"
+LOOP_DIR="$CACHE_DIR/loop"
 # Socket paths max out near 104 bytes and macOS's $TMPDIR is long, so the
 # ControlMaster socket lives in a short per-user dir under /tmp.
 SOCK_DIR="/tmp/tmux-hop-$(id -u)"
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=3 -o ControlMaster=auto
-  -o "ControlPath=$SOCK_DIR/%C" -o ControlPersist=30m)
+SSH_MUX=(-o ControlMaster=auto -o "ControlPath=$SOCK_DIR/%C" -o ControlPersist=30m)
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=3 "${SSH_MUX[@]}")
 # Non-interactive ssh shells skip the login PATH, so add the usual tmux homes.
 REMOTE_PATH='PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"'
 MAX_ROWS=12
@@ -73,10 +74,11 @@ row() {
 
 rows() {
   local current host name wins att
-  current=$(tmux display -p '#{session_name}')
+  current=""
+  [ -z "${TMUX:-}" ] || current=$(tmux display -p '#{session_name}')
   while IFS=$SEP read -r name wins att; do
     row local "$name" "$ICON_LOCAL" "$name" "$wins" "$att" "$([ "$name" = "$current" ] && echo 1)"
-  done < <(tmux list-sessions -F "#{session_name}${SEP}#{session_windows}${SEP}#{?session_attached,attached,}")
+  done < <(tmux list-sessions -F "#{session_name}${SEP}#{session_windows}${SEP}#{?session_attached,attached,}" 2>/dev/null)
   for host in $(remote_hosts); do
     [ -f "$CACHE_DIR/$host" ] || continue
     if ! grep -q . "$CACHE_DIR/$host"; then
@@ -110,24 +112,9 @@ list() {
   rows | render
 }
 
-open_remote() {
-  local host="$1" name="$2" target="$1/$2" win cmd
-  # Reuse the window already attached to that remote session, wherever it is.
-  win=$(tmux list-windows -a -F "#{window_id}${SEP}#{@remote_target}" |
-    awk -F "$SEP" -v t="$target" '$2 == t { print $1; exit }')
-  if [ -n "$win" ]; then
-    tmux switch-client -t "$win" \; select-window -t "$win"
-    return
-  fi
-  printf -v cmd 'ssh -t %q %q' "$host" "$REMOTE_PATH exec tmux new-session -A -s $(printf '%q' "$name")"
-  # Created detached and selected after tagging, so the session-window-changed
-  # hook in .tmux.conf already sees @remote_host and drops the outer prefix.
-  win=$(tmux new-window -d -P -F '#{window_id}' -n "$target" "$cmd")
-  tmux set -w -t "$win" @remote_host "$host" \; set -w -t "$win" @remote_target "$target" \
-    \; set -w -t "$win" automatic-rename off \; select-window -t "$win"
-}
-
-pick() {
+# Prints "key<TAB>session" for the picked row, "local<TAB>query" for a new
+# name, nothing on esc.
+choose() {
   local out query key name binds=() i
   for i in 1 2 3 4 5 6 7 8 9; do
     binds+=(--bind "$i:pos($i)+accept")
@@ -141,32 +128,111 @@ pick() {
   query=$(sed -n 1p <<<"$out")
   key=$(sed -n 2p <<<"$out" | cut -f1)
   name=$(sed -n 2p <<<"$out" | cut -f2)
-  if [ -z "$key" ]; then
-    [ -n "$query" ] || return 0
-    tmux new-session -d -s "$query" -c "$HOME" 2>/dev/null || true
-    tmux switch-client -t "=$query"
-  elif [ "$key" = local ]; then
-    tmux switch-client -t "=$name"
-  else
-    open_remote "$key" "$name"
+  if [ -n "$key" ]; then
+    printf '%s%s%s\n' "$key" "$SEP" "$name"
+  elif [ -n "$query" ]; then
+    printf 'local%s%s\n' "$SEP" "$query"
   fi
 }
 
-mkdir -p "$CACHE_DIR"
+# A file named after a tty marks a client the loop owns; its .target tells the
+# loop where to go once that client detaches.
+loop_file() {
+  printf '%s/%s' "$LOOP_DIR" "$(basename "$1")"
+}
+
+pick() {
+  local client="$1" picked key name
+  picked=$(choose)
+  [ -n "$picked" ] || return 0
+  IFS=$SEP read -r key name <<<"$picked"
+  if [ "$key" = local ]; then
+    tmux has-session -t "=$name" 2>/dev/null || tmux new-session -d -s "$name" -c "$HOME"
+    tmux switch-client -c "$client" -t "=$name"
+    return
+  fi
+  if [ ! -f "$(loop_file "$client")" ]; then
+    tmux display-message -c "$client" "tmux-hop: remote sessions need a kitty shell running tmux-hop.sh --loop"
+    return
+  fi
+  printf '%s\n%s\n' "$picked" "$(tmux display -p -c "$client" '#{session_name}')" \
+    >"$(loop_file "$client").target"
+  tmux detach-client -t "$client"
+}
+
+# A client the Mac loop started over ssh carries TMUX_HOP=1; for it the
+# switcher keys hand control back to the loop instead of opening a list.
+hop_client() {
+  local pid
+  pid=$(tmux display -p '#{client_pid}')
+  [ -r "/proc/$pid/environ" ] && tr '\0' '\n' <"/proc/$pid/environ" | grep -qx 'TMUX_HOP=1'
+}
+
+attach_local() {
+  if [ -n "$1" ]; then
+    tmux new-session -A -s "$1" || true
+  else
+    tmux new-session || true
+  fi
+}
+
+attach_remote() {
+  ssh -t "${SSH_MUX[@]}" "$1" \
+    "TMUX_HOP=1 $REMOTE_PATH exec tmux new-session -A -s $(printf '%q' "$2")" || true
+}
+
+loop() {
+  local file key="local" name="" home="" picked
+  file=$(loop_file "$(tty)")
+  : >"$file"
+  trap 'rm -f "$file" "$file.target"' EXIT
+  trap 'exit 129' HUP
+  while :; do
+    if [ "$key" = local ]; then
+      attach_local "$name"
+    else
+      attach_remote "$key" "$name"
+    fi
+    if [ -f "$file.target" ]; then
+      IFS=$SEP read -r key name <"$file.target"
+      home=$(sed -n 2p "$file.target")
+      rm -f "$file.target"
+      continue
+    fi
+    if [ "$key" = local ]; then
+      tmux has-session 2>/dev/null || return 0
+      home=""
+    fi
+    picked=$(choose)
+    if [ -n "$picked" ]; then
+      IFS=$SEP read -r key name <<<"$picked"
+    else
+      key=local
+      name=${home:-$(tmux list-sessions -F '#{session_name}' 2>/dev/null | head -1)}
+    fi
+  done
+}
+
+mkdir -p "$CACHE_DIR" "$LOOP_DIR"
 [ -d "$SOCK_DIR" ] || mkdir -m 700 "$SOCK_DIR"
 case "${1:-}" in
-  --pick) pick ;;
+  --pick) pick "$2" ;;
   --list) list ;;
   --fresh)
     fetch_all
     list
     ;;
-  --open) open_remote "$2" "$3" ;;
+  --loop) loop ;;
   *)
+    if hop_client; then
+      tmux detach-client
+      exit 0
+    fi
+    client=$(tmux display -p '#{client_tty}')
     # Size the popup to the list: rows + prompt + header + border.
     n=$(rows | wc -l)
     ((n > MAX_ROWS)) && n=$MAX_ROWS
-    tmux display-popup -E -w 64 -h $((n + 5)) -b rounded -S "fg=brightblack" \
-      -T " #[fg=blue]sessions " "$0 --pick"
+    tmux display-popup -c "$client" -E -w 64 -h $((n + 5)) -b rounded -S "fg=brightblack" \
+      -T " #[fg=blue]sessions " "$0 --pick $client"
     ;;
 esac
