@@ -38,7 +38,7 @@ automatically-unhide-macos-hidden-apps = true
     # (see bar.lua), so its windows run to the top edge.
     # sketchybar-toggle.sh rewrites the line below; while the bar is shown it is
     #   [{ monitor.'built-in' = 5 }, { monitor.'Any Display' = 5 }, 37]
-    outer.top        = 5
+    outer.top        = [{ monitor.'built-in' = 5 }, { monitor.'Any Display' = 5 }, 37]
     outer.right      = 5
 
 # Which monitor each workspace lives on. Apps are no longer auto-assigned to
@@ -138,7 +138,7 @@ automatically-unhide-macos-hidden-apps = true
     alt-shift-9 = 'move-node-to-workspace --focus-follows-window 9'
 
     # ── Focus or launch apps (like Hyprland Super+letter) ────────────
-    alt-t = "exec-and-forget bash ~/scripts/focus-or-lunch.sh 'Rex Beta'"
+    alt-t = "exec-and-forget bash ~/scripts/focus-or-lunch.sh 'kitty'"
     alt-b = "exec-and-forget bash ~/scripts/focus-or-lunch.sh 'Google Chrome' 'Personal'"
     alt-n = "exec-and-forget bash ~/scripts/focus-or-lunch.sh 'Google Chrome' 'Centinel'"
     alt-s = "exec-and-forget bash ~/scripts/focus-or-lunch.sh 'Slack'"
