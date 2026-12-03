@@ -213,3 +213,4 @@ source "$HOME/zsh/functions.zsh"
 typeset -U path fpath
 path=($^path(N-/))
 fpath=($^fpath(N-/))
+export PATH="$HOME/.local/bin:$PATH"

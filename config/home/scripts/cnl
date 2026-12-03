@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# cnl — the centinel build-node pool (shared Macs over Tailscale, one "dev" account each).
+#
+#   cnl                  status of every node: free RAM, running dev slots, tmux sessions
+#   cnl N | HOST         attach your tmux session on node N (cnl-node-N) or HOST
+#   cnl free             attach on the node with no running slot and the most free RAM
+#   cnl tunnel N [SLOT]  forward node N's dev slot (default 1) to localhost via dev-tunnel.sh
+#   cnl token            store your Claude token (from `claude setup-token`) for attach
+#
+# Config (env, or ~/.config/cnl/config sourced as shell):
+#   CNL_NODES   space-separated hosts              (default: cnl-node-1 cnl-node-2 cnl-node-3)
+#   CNL_USER    your tmux session name on nodes    (default: $USER)
+#   CNL_REPO    local clone holding dev-tunnel.sh  (default: ~/code/centinel-v2)
+#
+# Hosts come from ~/.ssh/config, which should set User dev and ForwardAgent yes so
+# git push on the node signs with the laptop's key. Attach copies your Claude token
+# to ~/.cnl/token-$CNL_USER on the node and exports it into the tmux session, so each
+# person's sessions bill to their own account even on the shared account.
+set -euo pipefail
+
+CONFIG_DIR="$HOME/.config/cnl"
+TOKEN_FILE="$CONFIG_DIR/claude-token"
+# shellcheck source=/dev/null
+[ -f "$CONFIG_DIR/config" ] && . "$CONFIG_DIR/config"
+CNL_NODES="${CNL_NODES:-cnl-node-1 cnl-node-2 cnl-node-3}"
+CNL_USER="${CNL_USER:-$USER}"
+CNL_REPO="${CNL_REPO:-$HOME/code/centinel-v2}"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5)
+REMOTE_PATH='export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH";'
+
+# One TSV row per node: free% \t total GB \t running slots \t tmux sessions.
+# Slots are counted from the lock files centinel's dev harness writes.
+PROBE="$REMOTE_PATH"'
+free=$(memory_pressure -Q 2>/dev/null | awk -F": " "/free percentage/ {sub(\"%\", \"\", \$2); print \$2}")
+gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+slots=0
+for f in "$HOME"/.centinel-slots/slot-*.lock; do
+  [ -f "$f" ] || continue
+  pid=$(sed -n "s/.*\"pid\"[^0-9]*\([0-9][0-9]*\).*/\1/p" "$f" | head -1)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && slots=$((slots + 1))
+done
+sess=$(tmux ls -F "#{session_name}" 2>/dev/null | paste -sd, -)
+printf "%s\t%s\t%s\t%s\n" "${free:-?}" "$gb" "$slots" "${sess:--}"'
+
+die() {
+  echo "cnl: $*" >&2
+  exit 1
+}
+
+resolve_host() {
+  case "$1" in
+    *[!0-9]*) echo "$1" ;;
+    *) echo "cnl-node-$1" ;;
+  esac
+}
+
+# Probe every node in parallel; prints "host \t free \t gb \t slots \t sessions",
+# with "down" in the free column for nodes that did not answer.
+probe_all() {
+  local tmp host
+  tmp="$(mktemp -d)"
+  for host in $CNL_NODES; do
+    # Fed to sh on stdin: the node's login shell is zsh, which errors on an unmatched glob.
+    (ssh "${SSH_OPTS[@]}" "$host" sh -s <<<"$PROBE" 2>/dev/null || printf "down\t-\t-\t-\n") >"$tmp/$host" &
+  done
+  wait
+  for host in $CNL_NODES; do
+    printf "%s\t%s\n" "$host" "$(head -1 "$tmp/$host")"
+  done
+  rm -rf "$tmp"
+}
+
+status() {
+  {
+    printf "NODE\tFREE RAM\tTOTAL\tSLOTS\tSESSIONS\n"
+    probe_all | awk -F'\t' -v OFS='\t' '{
+      if ($2 == "down") print $1, "down", "-", "-", "-"
+      else print $1, $2 "%", $3 " GB", $4, $5
+    }'
+  } | column -t -s $'\t'
+}
+
+attach() {
+  local host="$1"
+  if [ -s "$TOKEN_FILE" ]; then
+    ssh "${SSH_OPTS[@]}" "$host" "umask 077; mkdir -p ~/.cnl; cat >~/.cnl/token-$CNL_USER" <"$TOKEN_FILE" ||
+      die "could not reach $host"
+  else
+    echo "cnl: no Claude token stored; run \`cnl token\` so sessions use your account" >&2
+  fi
+  # The token is read on the node, so it never shows up in a process list.
+  exec ssh -A -t "$host" "$REMOTE_PATH"'
+t=~/.cnl/token-'"$CNL_USER"'
+[ -s "$t" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$t")"
+command -v tmux >/dev/null || { echo "tmux is not installed on $(hostname)"; exec "$SHELL" -l; }
+exec tmux new -As '"$CNL_USER"
+}
+
+pick_free() {
+  # Prefer no running slot, then the most free RAM.
+  probe_all | awk -F'\t' '$2 != "down" && $2 != "?"' | sort -t$'\t' -k4,4n -k2,2nr | head -1 | cut -f1
+}
+
+tunnel() {
+  local host="$1" slot="${2:-1}"
+  [ -f "$CNL_REPO/scripts/dev/dev-tunnel.sh" ] || die "no dev-tunnel.sh under CNL_REPO=$CNL_REPO"
+  cd "$CNL_REPO"
+  exec bash scripts/dev/dev-tunnel.sh "$slot" --host "$host"
+}
+
+store_token() {
+  local token
+  printf "Paste the token from \`claude setup-token\`: " >&2
+  read -rs token
+  echo >&2
+  [ -n "$token" ] || die "empty token"
+  mkdir -p "$CONFIG_DIR"
+  (umask 077 && printf "%s\n" "$token" >"$TOKEN_FILE")
+  echo "Saved to $TOKEN_FILE" >&2
+}
+
+case "${1:-}" in
+  "" | status) status ;;
+  free)
+    host="$(pick_free)"
+    [ -n "$host" ] || die "no node is reachable"
+    echo "cnl: attaching on $host" >&2
+    attach "$host"
+    ;;
+  tunnel)
+    [ -n "${2:-}" ] || die "usage: cnl tunnel N [SLOT]"
+    tunnel "$(resolve_host "$2")" "${3:-1}"
+    ;;
+  token) store_token ;;
+  -h | --help | help) sed -n '2,20s/^# \{0,1\}//p' "$0" ;;
+  *) attach "$(resolve_host "$1")" ;;
+esac
