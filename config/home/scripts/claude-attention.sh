@@ -11,6 +11,11 @@
 # Background sessions (claude --bg) have no pane; the ones flagged blocked are
 # folded into "!" so a forgotten one still shows. That listing costs ~0.3s, so it
 # is cached for 30s rather than paid on every 5s status refresh.
+
+# tmux before 3.5 prints control characters in -F output as octal text, so the
+# \x1f field separator arrives as the four characters \037.
+unescape_us() { sed 's/\\037/\x1f/g'; }
+
 set -u
 
 S="$(cd "$(dirname "$0")" && pwd)"
@@ -33,7 +38,7 @@ while IFS=$'\x1f' read -r cmd state n title; do
     *)       idle=$((idle + 1)) ;;
   esac
   case "$n" in ''|*[!0-9]*) ;; *) subs=$((subs + n)) ;; esac
-done < <(tmux list-panes -a -F $'#{pane_current_command}\x1f#{@claude_state}\x1f#{@claude_subs}\x1f#{pane_title}' 2>/dev/null)
+done < <(tmux list-panes -a -F $'#{pane_current_command}\x1f#{@claude_state}\x1f#{@claude_subs}\x1f#{pane_title}' 2>/dev/null | unescape_us)
 
 mkdir -p "$(dirname "$CACHE")"
 if [ ! -f "$CACHE" ] || [ "$(( $(date +%s) - $(stat -c %Y "$CACHE") ))" -gt 30 ]; then

@@ -44,6 +44,11 @@
 # The per-pane path stays fork-free: /proc reads through $(<file) only. On
 # macOS there is no /proc, so ordinary panes only get the running / idle split
 # from #{pane_current_command} and Claude panes rely on @claude_state + title.
+
+# tmux before 3.5 prints control characters in -F output as octal text, so the
+# \x1f field separator arrives as the four characters \037.
+unescape_us() { sed 's/\\037/\x1f/g'; }
+
 set -u
 
 ASKING=$' #[fg=magenta]\U000f0361#[fg=default]'
@@ -211,7 +216,7 @@ while IFS=$'\x1f' read -r win sid active seen cmd title pid tty paneid state sin
   esac
   acc+=$mark
 done < <(tmux list-panes -a \
-  -F $'#{window_id}\x1f#{session_id}\x1f#{window_active}\x1f#{@seen_at}\x1f#{pane_current_command}\x1f#{pane_title}\x1f#{pane_pid}\x1f#{pane_tty}\x1f#{pane_id}\x1f#{@claude_state}\x1f#{@claude_state_since}' 2>/dev/null)
+  -F $'#{window_id}\x1f#{session_id}\x1f#{window_active}\x1f#{@seen_at}\x1f#{pane_current_command}\x1f#{pane_title}\x1f#{pane_pid}\x1f#{pane_tty}\x1f#{pane_id}\x1f#{@claude_state}\x1f#{@claude_state_since}' 2>/dev/null | unescape_us)
 flush
 
 ((${#args[@]})) || exit 0
