@@ -71,6 +71,13 @@ defaults write com.apple.finder FXPreferredViewStyle -string "Nlsv"
 # Disable the warning before emptying the trash.
 defaults write com.apple.finder WarnOnEmptyTrash -bool false
 
+# One Space across all displays ("Displays have separate Spaces" off). AeroSpace
+# emulates its own workspaces and recommends this: with a Space per display it
+# fights macOS over which screen a window belongs to, and switching lags.
+# https://nikitabobko.github.io/AeroSpace/guide#a-note-on-displays-have-separate-spaces
+# Takes effect after logging out.
+defaults write com.apple.spaces spans-displays -bool true
+
 ###############################################################################
 # Kill affected applications                                                  #
 ###############################################################################

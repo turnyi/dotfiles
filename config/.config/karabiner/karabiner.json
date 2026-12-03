@@ -12,6 +12,35 @@
       "complex_modifications": {
         "rules": [
           {
+            "description": "Cmd+Q quits Steam (Sikarugir/Wine) completely, killing every Wine process in its prefix",
+            "manipulators": [
+              {
+                "type": "basic",
+                "from": {
+                  "key_code": "q",
+                  "modifiers": {
+                    "mandatory": [
+                      "command"
+                    ]
+                  }
+                },
+                "to": [
+                  {
+                    "shell_command": "/Users/turny/Applications/Sikarugir/Steam.app/Contents/Resources/Scripts/QuitScript >/dev/null 2>&1 &"
+                  }
+                ],
+                "conditions": [
+                  {
+                    "type": "frontmost_application_if",
+                    "file_paths": [
+                      "/Sikarugir/Steam\\.app/"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
             "description": "Moonlight: Option <-> Cmd so Option reaches Hyprland as Super [built-in keyboard]",
             "manipulators": [
               {

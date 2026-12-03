@@ -12,6 +12,7 @@ config/home/zsh/antigen.sh.zwc
 config/home/.tmux/plugins/tmux/
 config/home/.tmux/plugins/tmux-continuum/
 config/home/.tmux/plugins/tmux-resurrect/
+config/home/.tmux/plugins/vim-tmux-navigator/
 config/.config/nvim/db.config.vim
 .aider*
 config/home/scripts/setup-quasar-docs.sh

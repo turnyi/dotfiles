@@ -15,12 +15,6 @@ for i = 1, 9 do
   local space = sbar.add("item", "space." .. ws, {
     position = "left",
     drawing = true,
-    update_freq = 5,
-    -- Must be "on", not the inherited "when_shown". An empty workspace is
-    -- hidden with drawing=off, and a hidden item under "when_shown" stops
-    -- updating — so it could never notice it had gained a window and turn
-    -- itself back on. Hidden would have meant hidden until the next reload.
-    updates = true,
     icon = {
       string = ws,
       font = { family = settings.font.numbers, style = "Bold", size = 13.0 },
@@ -72,22 +66,29 @@ for i = 1, 9 do
     position = "left",
     width = settings.group_paddings,
   })
-
-  -- Initial render
-  sbar.exec(SCRIPT .. " " .. ws)
-
-  space:subscribe("aerospace_workspace_change", function(env)
-    sbar.exec(SCRIPT .. " " .. ws)
-  end)
-
-  space:subscribe("front_app_switched", function(env)
-    sbar.exec(SCRIPT .. " " .. ws .. " 0.4")
-  end)
-
-  space:subscribe("routine", function(env)
-    sbar.exec(SCRIPT .. " " .. ws)
-  end)
 end
+
+-- One hidden item drives the script, which redraws all nine pills at once; a
+-- subscription per workspace ran it nine times per event. It must update
+-- while hidden ("on", not the inherited "when_shown"), or the routine refresh
+-- that notices a workspace gaining a window would never fire.
+local driver = sbar.add("item", "spaces.driver", {
+  position = "left",
+  drawing = false,
+  updates = true,
+  update_freq = 5,
+})
+
+-- Initial render
+sbar.exec(SCRIPT)
+
+driver:subscribe({ "aerospace_workspace_change", "routine" }, function(env)
+  sbar.exec(SCRIPT)
+end)
+
+driver:subscribe("front_app_switched", function(env)
+  sbar.exec(SCRIPT .. " 0.4")
+end)
 
 sbar.add("item", "spaces.padding", {
   position = "left",
