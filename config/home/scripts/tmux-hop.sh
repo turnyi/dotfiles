@@ -7,7 +7,7 @@
 #     type     filter; enter picks the highlighted row
 #     a name that matches nothing + enter creates a local session
 #
-# Never nests tmux. On macOS each kitty shell runs `tmux-hop.sh --loop`, which
+# Never nests tmux. Run `tmux-hop.sh --loop` from a plain kitty shell and it
 # owns the terminal: it attaches the local tmux, and picking a remote session
 # detaches that client so the loop can run `ssh -t host tmux new -A -s NAME`
 # in its place. When the remote client detaches (prefix d, or the switcher
