@@ -72,7 +72,7 @@ function readVerifySnapshot(root: string): VerifySnapshot | undefined {
         const raw = readFileSync(path.join(jobsDir, file), "utf8")
         const wt = /^worktree=(.*)$/m.exec(raw)?.[1]
         if (wt !== root) continue
-        if (existsSync(`${stem}.held`)) return { text: "⏸ verify held", tone: "warning" }
+        if (existsSync(`${stem}.held`)) return { text: "⏸ held", tone: "warning" }
         if (!existsSync(`${stem}.running`)) mine = file
         break
       }
@@ -90,7 +90,7 @@ function readVerifySnapshot(root: string): VerifySnapshot | undefined {
           const rank = laneRank(file)
           if (rank < myRank || (before && rank === myRank)) ahead++
         }
-        return { text: `⏳ verify · ${ahead} ahead`, tone: "warning" }
+        return { text: `⏳ ${ahead} ahead`, tone: "warning" }
       }
     } catch {}
   }
@@ -122,10 +122,10 @@ function readVerifySnapshot(root: string): VerifySnapshot | undefined {
     const dt = new Date(data.endedAt * 1000)
     const hhmm = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`
     if (data.exitCode === 0 || data.exitCode === "0") {
-      return { text: `✓ verify ${hhmm}`, tone: "success" }
+      return { text: `✓ ${hhmm}`, tone: "success" }
     }
-    const label = failed.length > 0 ? failed.slice(0, 2).join(", ") : hhmm
-    return { text: `✗ verify ${label}`, tone: "error" }
+    const label = failed.length > 0 ? failed.slice(0, 2).join(",") : hhmm
+    return { text: `✗ ${label}`, tone: "error" }
   } catch {
     return undefined
   }
@@ -280,50 +280,71 @@ function StatusStrip(props: { sessionID?: string }) {
     stopInt()
   })
 
+  const isRunning = createMemo(() => {
+    const sid = props.sessionID
+    return sid ? context.data.session.status(sid) === "running" : false
+  })
+
   const hasIdentity = createMemo(() => Boolean(snap().bookmark || snap().ticket || sessionTitle()))
   const sepColor = () => context.theme.text.faint ?? context.theme.text.muted
 
   return (
-    <Show when={hasIdentity() || snap().verify}>
-      <box flexDirection="row" gap={1} flexShrink={1}>
-        <Show when={snap().bookmark}>
-          <text fg={context.theme.hue.yellow[200]}>{snap().bookmark}</text>
-        </Show>
+    <box flexDirection="row" gap={1} flexGrow={1} flexShrink={1} minWidth={0} height={1}>
+      <Show when={isRunning()}>
+        <text fg={context.theme.hue.cyan[200]} wrapMode="none" flexShrink={0}>
+          󰑮
+        </text>
+      </Show>
 
-        <Show when={snap().ticket}>
-          <text fg={context.theme.hue.purple[200]}>󰘬 {snap().ticket}</text>
-        </Show>
+      <Show when={snap().bookmark}>
+        <text fg={context.theme.hue.yellow[200]} wrapMode="none" flexShrink={0}>
+          {snap().bookmark}
+        </text>
+      </Show>
 
-        <Show when={snap().ticket && sessionTitle()}>
-          <text fg={sepColor()}>·</text>
-        </Show>
+      <Show when={snap().ticket}>
+        <text fg={context.theme.hue.purple[200]} wrapMode="none" flexShrink={0}>
+          {snap().ticket}
+        </text>
+      </Show>
 
-        <Show when={sessionTitle()}>
-          <text fg={context.theme.text.base}>{sessionTitle()}</text>
-        </Show>
+      <Show when={snap().ticket && sessionTitle()}>
+        <text fg={sepColor()} wrapMode="none" flexShrink={0}>
+          ·
+        </text>
+      </Show>
 
-        <Show when={snap().verify}>
-          {(verify) => (
-            <>
-              <Show when={hasIdentity()}>
-                <text fg={sepColor()}>·</text>
-              </Show>
-              <text
-                fg={
-                  verify().tone === "success"
-                    ? context.theme.text.feedback.success.base
-                    : verify().tone === "error"
-                      ? context.theme.text.feedback.error.base
-                      : context.theme.text.feedback.warning.base
-                }
-              >
-                {verify().text}
+      <Show when={sessionTitle()}>
+        <text fg={context.theme.text.base} wrapMode="none" truncate={true} flexShrink={1}>
+          {sessionTitle()}
+        </text>
+      </Show>
+
+      <Show when={snap().verify}>
+        {(verify) => (
+          <>
+            <Show when={hasIdentity()}>
+              <text fg={sepColor()} wrapMode="none" flexShrink={0}>
+                ·
               </text>
-            </>
-          )}
-        </Show>
-      </box>
-    </Show>
+            </Show>
+            <text
+              wrapMode="none"
+              flexShrink={0}
+              fg={
+                verify().tone === "success"
+                  ? context.theme.text.feedback.success.base
+                  : verify().tone === "error"
+                    ? context.theme.text.feedback.error.base
+                    : context.theme.text.feedback.warning.base
+              }
+            >
+              {verify().text}
+            </text>
+          </>
+        )}
+      </Show>
+    </box>
   )
 }
 
@@ -333,7 +354,7 @@ export default Plugin.define({
     const cleanups: Array<() => void> = []
 
     const promptSlot = context.ui.slot({
-      append: "prompt.footer.status",
+      replace: "prompt.footer.status",
       render: (input) => <StatusStrip sessionID={input.sessionID} />,
     })
     if (typeof promptSlot === "function") cleanups.push(promptSlot)

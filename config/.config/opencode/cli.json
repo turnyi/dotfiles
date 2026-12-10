@@ -12,7 +12,7 @@
   "prompt": {
     "editor": true,
     "paste": "compact",
-    "hints": true
+    "hints": false
   },
   "session": {
     "sidebar": "auto",
