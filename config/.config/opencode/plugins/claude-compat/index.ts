@@ -15,6 +15,22 @@ interface RuleDoc {
   body: string
 }
 
+interface RepoHooks {
+  guardBash?: string
+  guardMain?: string
+  guardProtected?: string
+  formatAndLint?: string
+  formatTouched?: string
+  checkTurn?: string
+}
+
+interface RepoEnv {
+  dir: string
+  repoRoot?: string
+  hooks: RepoHooks
+  rules: RuleDoc[]
+}
+
 interface HookResult {
   code: number
   stdout: string
@@ -288,11 +304,43 @@ async function recordFleetTodos(sessionID: string, todos: TodoItem[]): Promise<v
   } catch {}
 }
 
+function ruleEntryKey(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+  return `claude-rule.${slug || "rule"}`
+}
+
+function existingHook(hooksDir: string, name: string): string | undefined {
+  const full = path.join(hooksDir, name)
+  return existsSync(full) ? full : undefined
+}
+
+async function loadRepoEnv(dir: string): Promise<RepoEnv> {
+  const repoRoot = await resolveRepoRoot(dir)
+  if (!repoRoot) return { dir, hooks: {}, rules: [] }
+  const hooksDir = path.join(repoRoot, ".claude", "hooks")
+  return {
+    dir,
+    repoRoot,
+    hooks: {
+      guardBash: existingHook(hooksDir, "guard-bash.mjs"),
+      guardMain: existingHook(hooksDir, "guard-main-checkout.mjs"),
+      guardProtected: existingHook(hooksDir, "guard-protected-files.mjs"),
+      formatAndLint: existingHook(hooksDir, "format-and-lint.mjs"),
+      formatTouched: existingHook(hooksDir, "format-touched.mjs"),
+      checkTurn: existingHook(hooksDir, "check-turn.mjs"),
+    },
+    rules: await loadClaudeRules(repoRoot),
+  }
+}
+
 export default Plugin.define({
   id: "dotfiles.claude-compat",
   async setup(ctx) {
-    const dir = ctx.location.directory
-    const linearKey = resolveLinearKey(dir)
+    const defaultDir = ctx.location.directory
+    const linearKey = resolveLinearKey(defaultDir)
     const disposers: Array<() => Promise<void> | void> = []
 
     const mcpReg = await ctx.mcp.transform((editor) => {
@@ -313,31 +361,31 @@ export default Plugin.define({
     })
     disposers.push(() => mcpReg.dispose())
 
-    const repoRoot = await resolveRepoRoot(dir)
-    const hooksDir = repoRoot ? path.join(repoRoot, ".claude", "hooks") : ""
-    const guardBash = repoRoot ? path.join(hooksDir, "guard-bash.mjs") : ""
-    const guardMain = repoRoot ? path.join(hooksDir, "guard-main-checkout.mjs") : ""
-    const guardProtected = repoRoot ? path.join(hooksDir, "guard-protected-files.mjs") : ""
-    const formatAndLint = repoRoot ? path.join(hooksDir, "format-and-lint.mjs") : ""
-    const formatTouched = repoRoot ? path.join(hooksDir, "format-touched.mjs") : ""
-    const checkTurn = repoRoot ? path.join(hooksDir, "check-turn.mjs") : ""
-
-    const hasGuardBash = Boolean(repoRoot && existsSync(guardBash))
-    const hasGuardMain = Boolean(repoRoot && existsSync(guardMain))
-    const hasGuardProtected = Boolean(repoRoot && existsSync(guardProtected))
-    const hasFormatAndLint = Boolean(repoRoot && existsSync(formatAndLint))
-    const hasFormatTouched = Boolean(repoRoot && existsSync(formatTouched))
-    const hasCheckTurn = Boolean(repoRoot && existsSync(checkTurn))
-
-    const rules = repoRoot ? await loadClaudeRules(repoRoot) : []
+    const repoEnvByDir = new Map<string, Promise<RepoEnv>>()
     const injectedBySession = new Map<string, Set<string>>()
     const dirtySessions = new Set<string>()
     const stopHookActive = new Set<string>()
 
-    async function injectMatchingRules(sessionID: string, targetPath: string): Promise<void> {
-      if (!repoRoot || rules.length === 0) return
-      const resolved = path.isAbsolute(targetPath) ? targetPath : path.resolve(dir, targetPath)
-      const rel = path.relative(repoRoot, resolved).split(path.sep).join("/")
+    function getRepoEnv(dir: string): Promise<RepoEnv> {
+      const cached = repoEnvByDir.get(dir)
+      if (cached) return cached
+      const loading = loadRepoEnv(dir)
+      repoEnvByDir.set(dir, loading)
+      return loading
+    }
+
+    async function resolveSessionEnv(sessionID: string): Promise<RepoEnv> {
+      const info = await ctx.session.get({ sessionID }).catch(() => undefined)
+      const dir = info?.location?.directory || defaultDir
+      return getRepoEnv(dir)
+    }
+
+    void getRepoEnv(defaultDir)
+
+    async function injectMatchingRules(sessionID: string, targetPath: string, env: RepoEnv): Promise<void> {
+      if (!env.repoRoot || env.rules.length === 0) return
+      const resolved = path.isAbsolute(targetPath) ? targetPath : path.resolve(env.dir, targetPath)
+      const rel = path.relative(env.repoRoot, resolved).split(path.sep).join("/")
       if (rel.startsWith("..")) return
 
       let seen = injectedBySession.get(sessionID)
@@ -346,69 +394,76 @@ export default Plugin.define({
         injectedBySession.set(sessionID, seen)
       }
 
-      for (const rule of rules) {
-        if (seen.has(rule.name)) continue
+      for (const rule of env.rules) {
+        const seenKey = `${env.repoRoot}:${rule.name}`
+        if (seen.has(seenKey)) continue
         if (!rule.matchers.some((rx) => rx.test(rel))) continue
-        seen.add(rule.name)
-        await ctx.session.instructions.entry
-          .put({
+        try {
+          await ctx.session.instructions.entry.put({
             sessionID,
-            key: `claude-rule:${rule.name}`,
+            key: ruleEntryKey(rule.name),
             value: `# Rule: ${rule.name}\n\n${rule.body}`,
           })
-          .catch(() => {})
+          seen.add(seenKey)
+        } catch (err) {
+          console.error("[claude-compat] failed to inject rule", rule.name, err)
+        }
       }
     }
 
-    if (repoRoot && (hasGuardBash || hasGuardMain || hasGuardProtected)) {
-      const permReg = await ctx.permission.hook("evaluate", async (event) => {
-        if (event.effect === "deny") return
+    const permReg = await ctx.permission.hook("evaluate", async (event) => {
+      if (event.effect === "deny") return
+      const env = await resolveSessionEnv(event.sessionID)
+      if (!env.repoRoot) return
 
-        if (event.action === "shell" && hasGuardBash) {
-          for (const command of event.resources) {
-            const res = await runNodeHook(guardBash, { tool_input: { command }, cwd: dir }, repoRoot)
+      if (event.action === "shell" && env.hooks.guardBash) {
+        for (const command of event.resources) {
+          const res = await runNodeHook(env.hooks.guardBash, { tool_input: { command }, cwd: env.dir }, env.repoRoot)
+          if (res.code === 2) {
+            event.effect = "deny"
+            event.message = res.stderr.trim() || "Blocked by .claude/hooks/guard-bash.mjs"
+            return
+          }
+          const ask = parseHookAsk(res.stdout)
+          if (ask?.decision === "ask") {
+            event.effect = "ask"
+            event.message = ask.reason
+            return
+          }
+        }
+      }
+
+      if (event.action === "edit" && (env.hooks.guardMain || env.hooks.guardProtected)) {
+        for (const filePath of event.resources) {
+          if (!isInsideRepo(env.repoRoot, env.dir, filePath)) continue
+          if (env.hooks.guardMain) {
+            const res = await runNodeHook(
+              env.hooks.guardMain,
+              { tool_input: { file_path: filePath }, cwd: env.dir },
+              env.repoRoot,
+            )
             if (res.code === 2) {
               event.effect = "deny"
-              event.message = res.stderr.trim() || "Blocked by .claude/hooks/guard-bash.mjs"
+              event.message = res.stderr.trim() || "Blocked by .claude/hooks/guard-main-checkout.mjs"
               return
             }
-            const ask = parseHookAsk(res.stdout)
-            if (ask?.decision === "ask") {
-              event.effect = "ask"
-              event.message = ask.reason
+          }
+          if (env.hooks.guardProtected) {
+            const res = await runNodeHook(
+              env.hooks.guardProtected,
+              { tool_input: { file_path: filePath }, cwd: env.dir },
+              env.repoRoot,
+            )
+            if (res.code === 2) {
+              event.effect = "deny"
+              event.message = res.stderr.trim() || "Blocked by .claude/hooks/guard-protected-files.mjs"
               return
             }
           }
         }
-
-        if (event.action === "edit" && (hasGuardMain || hasGuardProtected)) {
-          for (const filePath of event.resources) {
-            if (!isInsideRepo(repoRoot, dir, filePath)) continue
-            if (hasGuardMain) {
-              const res = await runNodeHook(guardMain, { tool_input: { file_path: filePath }, cwd: dir }, repoRoot)
-              if (res.code === 2) {
-                event.effect = "deny"
-                event.message = res.stderr.trim() || "Blocked by .claude/hooks/guard-main-checkout.mjs"
-                return
-              }
-            }
-            if (hasGuardProtected) {
-              const res = await runNodeHook(
-                guardProtected,
-                { tool_input: { file_path: filePath }, cwd: dir },
-                repoRoot,
-              )
-              if (res.code === 2) {
-                event.effect = "deny"
-                event.message = res.stderr.trim() || "Blocked by .claude/hooks/guard-protected-files.mjs"
-                return
-              }
-            }
-          }
-        }
-      })
-      disposers.push(() => permReg.dispose())
-    }
+      }
+    })
+    disposers.push(() => permReg.dispose())
 
     const beforeReg = await ctx.tool.hook("execute.before", async (event) => {
       void logFleetAction(event.sessionID, event.tool, event.input)
@@ -419,27 +474,28 @@ export default Plugin.define({
       }
 
       const filePath = extractFilePath(event.input)
-      if (filePath && (event.tool === "read" || event.tool === "edit" || event.tool === "write")) {
-        await injectMatchingRules(event.sessionID, filePath)
-      }
+      const isFileOp = filePath && (event.tool === "read" || event.tool === "edit" || event.tool === "write")
+      if (!isFileOp) return
+
+      const env = await resolveSessionEnv(event.sessionID)
+      await injectMatchingRules(event.sessionID, filePath, env)
 
       if (
-        repoRoot &&
-        hasGuardProtected &&
-        filePath &&
-        isInsideRepo(repoRoot, dir, filePath) &&
+        env.repoRoot &&
+        env.hooks.guardProtected &&
+        isInsideRepo(env.repoRoot, env.dir, filePath) &&
         (event.tool === "edit" || event.tool === "write")
       ) {
         const record = event.input as Record<string, unknown>
         const payload = {
-          cwd: dir,
+          cwd: env.dir,
           tool_input: {
             file_path: filePath,
             content: typeof record.content === "string" ? record.content : undefined,
             new_string: typeof record.newString === "string" ? record.newString : undefined,
           },
         }
-        const res = await runNodeHook(guardProtected, payload, repoRoot)
+        const res = await runNodeHook(env.hooks.guardProtected, payload, env.repoRoot)
         if (res.code === 2) {
           throw new Error(res.stderr.trim() || "Blocked by .claude/hooks/guard-protected-files.mjs")
         }
@@ -449,67 +505,77 @@ export default Plugin.define({
 
     const afterReg = await ctx.tool.hook("execute.after", async (event) => {
       if (event.status !== "completed") return
-      if (repoRoot && (event.tool === "edit" || event.tool === "write")) {
+      if (event.tool === "edit" || event.tool === "write") {
         const filePath = extractFilePath(event.input)
-        if (filePath && isInsideRepo(repoRoot, dir, filePath)) {
+        if (!filePath) return
+        const env = await resolveSessionEnv(event.sessionID)
+        if (env.repoRoot && isInsideRepo(env.repoRoot, env.dir, filePath)) {
           dirtySessions.add(event.sessionID)
-          if (hasFormatAndLint) {
-            await runNodeHook(formatAndLint, { tool_input: { file_path: filePath }, cwd: dir }, repoRoot, 60_000)
+          if (env.hooks.formatAndLint) {
+            await runNodeHook(
+              env.hooks.formatAndLint,
+              { tool_input: { file_path: filePath }, cwd: env.dir },
+              env.repoRoot,
+              60_000,
+            )
           }
         }
+        return
       }
-      if (repoRoot && event.tool === "shell") {
+      if (event.tool === "shell") {
+        const env = await resolveSessionEnv(event.sessionID)
+        if (!env.repoRoot) return
         dirtySessions.add(event.sessionID)
-        if (hasFormatTouched) {
-          await runNodeHook(formatTouched, { cwd: dir }, repoRoot, 60_000)
+        if (env.hooks.formatTouched) {
+          await runNodeHook(env.hooks.formatTouched, { cwd: env.dir }, env.repoRoot, 60_000)
         }
       }
     })
     disposers.push(() => afterReg.dispose())
 
-    if (repoRoot && hasCheckTurn) {
-      const promptReg = await ctx.session.hook("prompt", (event) => {
-        if (!event.metadata || event.metadata.source !== "claude-compat:check-turn") {
-          stopHookActive.delete(event.sessionID)
-        }
-      })
-      disposers.push(() => promptReg.dispose())
+    const promptReg = await ctx.session.hook("prompt", (event) => {
+      if (!event.metadata || event.metadata.source !== "claude-compat:check-turn") {
+        stopHookActive.delete(event.sessionID)
+      }
+    })
+    disposers.push(() => promptReg.dispose())
 
-      const controller = new AbortController()
-      disposers.push(() => controller.abort())
+    const controller = new AbortController()
+    disposers.push(() => controller.abort())
 
-      void (async () => {
-        try {
-          for await (const event of ctx.event.subscribe({
-            types: ["session.execution.succeeded"],
-            signal: controller.signal,
-          })) {
-            const sessionID = event.data.sessionID
-            if (!dirtySessions.has(sessionID)) continue
-            dirtySessions.delete(sessionID)
-            if (stopHookActive.has(sessionID)) {
-              stopHookActive.delete(sessionID)
-              continue
-            }
-            const info = await ctx.session.get({ sessionID }).catch(() => undefined)
-            if (!info || info.parentID) continue
-            const res = await runNodeHook(checkTurn, { cwd: dir, stop_hook_active: false }, repoRoot, 300_000)
-            const verdict = parseStopDecision(res.stdout)
-            if (verdict?.decision === "block" && verdict.reason) {
-              stopHookActive.add(sessionID)
-              await ctx.session
-                .prompt({
-                  sessionID,
-                  text: verdict.reason,
-                  delivery: "queue",
-                  metadata: { source: "claude-compat:check-turn" },
-                })
-                .catch(() => {})
-            }
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({
+          types: ["session.execution.succeeded"],
+          signal: controller.signal,
+        })) {
+          const sessionID = event.data.sessionID
+          if (!dirtySessions.has(sessionID)) continue
+          dirtySessions.delete(sessionID)
+          if (stopHookActive.has(sessionID)) {
+            stopHookActive.delete(sessionID)
+            continue
           }
-        } catch {}
-      })()
-    }
+          const info = await ctx.session.get({ sessionID }).catch(() => undefined)
+          if (!info || info.parentID) continue
+          const env = await getRepoEnv(info.location?.directory || defaultDir)
+          if (!env.repoRoot || !env.hooks.checkTurn) continue
+          const res = await runNodeHook(env.hooks.checkTurn, { cwd: env.dir, stop_hook_active: false }, env.repoRoot, 300_000)
+          const verdict = parseStopDecision(res.stdout)
+          if (verdict?.decision === "block" && verdict.reason) {
+            stopHookActive.add(sessionID)
+            await ctx.session
+              .prompt({
+                sessionID,
+                text: verdict.reason,
+                delivery: "queue",
+                metadata: { source: "claude-compat:check-turn" },
+              })
+              .catch(() => {})
+          }
+        }
+      } catch {}
+    })()
 
     return () => {
       void Promise.all(disposers.map((fn) => fn()))
