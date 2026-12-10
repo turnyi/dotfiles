@@ -1,12 +1,13 @@
 import { execFile, spawn } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { readFile } from "node:fs/promises"
+import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { Plugin } from "@opencode/plugin"
 
 const execFileAsync = promisify(execFile)
+const FLEET_RUN = path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), "claude-fleet")
 
 interface RuleDoc {
   name: string
@@ -18,6 +19,11 @@ interface HookResult {
   code: number
   stdout: string
   stderr: string
+}
+
+interface TodoItem {
+  content?: string
+  status?: string
 }
 
 function findNodeBinary(): string {
@@ -45,6 +51,12 @@ async function resolveRepoRoot(directory: string): Promise<string | undefined> {
   } catch {
     return undefined
   }
+}
+
+function isInsideRepo(repoRoot: string, cwd: string, targetPath: string): boolean {
+  const resolved = path.isAbsolute(targetPath) ? targetPath : path.resolve(cwd, targetPath)
+  const rel = path.relative(repoRoot, resolved)
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))
 }
 
 function globToRegex(pattern: string): RegExp {
@@ -169,6 +181,16 @@ function parseHookAsk(stdout: string): { decision?: string; reason?: string } | 
   }
 }
 
+function parseStopDecision(stdout: string): { decision?: string; reason?: string } | undefined {
+  const trimmed = stdout.trim()
+  if (!trimmed.startsWith("{")) return undefined
+  try {
+    return JSON.parse(trimmed) as { decision?: string; reason?: string }
+  } catch {
+    return undefined
+  }
+}
+
 function resolveLinearKey(directory: string): string | undefined {
   if (process.env.LINEAR_API_KEY) return process.env.LINEAR_API_KEY.trim()
   const slot = directory.toLowerCase().includes("opti") ? "optitask" : "centinel"
@@ -184,12 +206,6 @@ function resolveLinearKey(directory: string): string | undefined {
   return undefined
 }
 
-function isInsideRepo(repoRoot: string, cwd: string, targetPath: string): boolean {
-  const resolved = path.isAbsolute(targetPath) ? targetPath : path.resolve(cwd, targetPath)
-  const rel = path.relative(repoRoot, resolved)
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))
-}
-
 function extractFilePath(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined
   const record = input as Record<string, unknown>
@@ -199,12 +215,85 @@ function extractFilePath(input: unknown): string | undefined {
   return undefined
 }
 
+function summarizeToolInput(input: unknown): string {
+  if (!input || typeof input !== "object") return ""
+  const record = input as Record<string, unknown>
+  for (const key of ["path", "filePath", "file_path", "command", "pattern", "description", "prompt", "url", "query"]) {
+    const val = record[key]
+    if (typeof val === "string" && val.length > 0) {
+      return val.replace(/\s+/g, " ").trim().slice(0, 100)
+    }
+  }
+  return ""
+}
+
+async function logFleetAction(sessionID: string, tool: string, input: unknown): Promise<void> {
+  try {
+    const actionsDir = path.join(FLEET_RUN, "actions")
+    await mkdir(actionsDir, { recursive: true })
+    const file = path.join(actionsDir, `${sessionID}.log`)
+    const now = Math.floor(Date.now() / 1000)
+    const detail = summarizeToolInput(input)
+    await appendFile(file, `${now}\t${tool}\t${detail}\n`, "utf8")
+    const raw = await readFile(file, "utf8")
+    const lines = raw.split("\n").filter(Boolean)
+    if (lines.length > 80) {
+      const tmp = `${file}.tmp`
+      await writeFile(tmp, `${lines.slice(-60).join("\n")}\n`, "utf8")
+      await rename(tmp, file)
+    }
+  } catch {}
+}
+
+async function stampTmuxTasks(sessionID: string, summary: string, current: string): Promise<void> {
+  try {
+    const { stdout } = await execFileAsync("tmux", ["list-panes", "-a", "-F", "#{pane_id}\t#{@claude_session}"], {
+      timeout: 2000,
+    })
+    const pane = stdout
+      .split("\n")
+      .map((line) => line.split("\t"))
+      .find(([, sid]) => sid === sessionID)?.[0]
+    if (!pane) return
+    const now = String(Math.floor(Date.now() / 1000))
+    const args = ["set-option", "-p", "-t", pane, "@claude_tasks", summary]
+    if (current) {
+      args.push(";", "set-option", "-p", "-t", pane, "@claude_task", current)
+      args.push(";", "set-option", "-p", "-t", pane, "@claude_task_since", now)
+    }
+    args.push(";", "refresh-client", "-S")
+    await execFileAsync("tmux", args, { timeout: 2000 })
+  } catch {}
+}
+
+async function recordFleetTodos(sessionID: string, todos: TodoItem[]): Promise<void> {
+  try {
+    const tasksDir = path.join(FLEET_RUN, "tasks")
+    await mkdir(tasksDir, { recursive: true })
+    const mapped: Record<string, { subject: string; status: string }> = {}
+    let done = 0
+    let current = ""
+    todos.forEach((item, idx) => {
+      const subject = (item.content ?? "").replace(/\s+/g, " ").trim().slice(0, 160)
+      const status = item.status ?? "pending"
+      mapped[`todo-${idx}`] = { subject, status }
+      if (status === "completed") done++
+      if (!current && status === "in_progress") current = subject
+    })
+    const file = path.join(tasksDir, `${sessionID}.json`)
+    const tmp = `${file}.tmp`
+    await writeFile(tmp, JSON.stringify(mapped), "utf8")
+    await rename(tmp, file)
+    await stampTmuxTasks(sessionID, `${done}/${todos.length}`, current)
+  } catch {}
+}
+
 export default Plugin.define({
   id: "dotfiles.claude-compat",
   async setup(ctx) {
     const dir = ctx.location.directory
     const linearKey = resolveLinearKey(dir)
-    const disposers: Array<() => Promise<void>> = []
+    const disposers: Array<() => Promise<void> | void> = []
 
     const mcpReg = await ctx.mcp.transform((editor) => {
       if (editor.get("linear")) return
@@ -225,32 +314,30 @@ export default Plugin.define({
     disposers.push(() => mcpReg.dispose())
 
     const repoRoot = await resolveRepoRoot(dir)
-    if (!repoRoot) {
-      return () => {
-        void Promise.all(disposers.map((fn) => fn()))
-      }
-    }
+    const hooksDir = repoRoot ? path.join(repoRoot, ".claude", "hooks") : ""
+    const guardBash = repoRoot ? path.join(hooksDir, "guard-bash.mjs") : ""
+    const guardMain = repoRoot ? path.join(hooksDir, "guard-main-checkout.mjs") : ""
+    const guardProtected = repoRoot ? path.join(hooksDir, "guard-protected-files.mjs") : ""
+    const formatAndLint = repoRoot ? path.join(hooksDir, "format-and-lint.mjs") : ""
+    const formatTouched = repoRoot ? path.join(hooksDir, "format-touched.mjs") : ""
+    const checkTurn = repoRoot ? path.join(hooksDir, "check-turn.mjs") : ""
 
-    const hooksDir = path.join(repoRoot, ".claude", "hooks")
-    const guardBash = path.join(hooksDir, "guard-bash.mjs")
-    const guardMain = path.join(hooksDir, "guard-main-checkout.mjs")
-    const guardProtected = path.join(hooksDir, "guard-protected-files.mjs")
-    const formatAndLint = path.join(hooksDir, "format-and-lint.mjs")
-    const formatTouched = path.join(hooksDir, "format-touched.mjs")
+    const hasGuardBash = Boolean(repoRoot && existsSync(guardBash))
+    const hasGuardMain = Boolean(repoRoot && existsSync(guardMain))
+    const hasGuardProtected = Boolean(repoRoot && existsSync(guardProtected))
+    const hasFormatAndLint = Boolean(repoRoot && existsSync(formatAndLint))
+    const hasFormatTouched = Boolean(repoRoot && existsSync(formatTouched))
+    const hasCheckTurn = Boolean(repoRoot && existsSync(checkTurn))
 
-    const hasGuardBash = existsSync(guardBash)
-    const hasGuardMain = existsSync(guardMain)
-    const hasGuardProtected = existsSync(guardProtected)
-    const hasFormatAndLint = existsSync(formatAndLint)
-    const hasFormatTouched = existsSync(formatTouched)
-
-    const rules = await loadClaudeRules(repoRoot)
+    const rules = repoRoot ? await loadClaudeRules(repoRoot) : []
     const injectedBySession = new Map<string, Set<string>>()
+    const dirtySessions = new Set<string>()
+    const stopHookActive = new Set<string>()
 
     async function injectMatchingRules(sessionID: string, targetPath: string): Promise<void> {
-      if (rules.length === 0) return
+      if (!repoRoot || rules.length === 0) return
       const resolved = path.isAbsolute(targetPath) ? targetPath : path.resolve(dir, targetPath)
-      const rel = path.relative(repoRoot!, resolved).split(path.sep).join("/")
+      const rel = path.relative(repoRoot, resolved).split(path.sep).join("/")
       if (rel.startsWith("..")) return
 
       let seen = injectedBySession.get(sessionID)
@@ -273,7 +360,7 @@ export default Plugin.define({
       }
     }
 
-    if (hasGuardBash || hasGuardMain || hasGuardProtected) {
+    if (repoRoot && (hasGuardBash || hasGuardMain || hasGuardProtected)) {
       const permReg = await ctx.permission.hook("evaluate", async (event) => {
         if (event.effect === "deny") return
 
@@ -324,12 +411,25 @@ export default Plugin.define({
     }
 
     const beforeReg = await ctx.tool.hook("execute.before", async (event) => {
+      void logFleetAction(event.sessionID, event.tool, event.input)
+
+      if (event.tool === "todowrite" && event.input && typeof event.input === "object") {
+        const todos = (event.input as { todos?: TodoItem[] }).todos
+        if (Array.isArray(todos)) void recordFleetTodos(event.sessionID, todos)
+      }
+
       const filePath = extractFilePath(event.input)
       if (filePath && (event.tool === "read" || event.tool === "edit" || event.tool === "write")) {
         await injectMatchingRules(event.sessionID, filePath)
       }
 
-      if (hasGuardProtected && filePath && isInsideRepo(repoRoot, dir, filePath) && (event.tool === "edit" || event.tool === "write")) {
+      if (
+        repoRoot &&
+        hasGuardProtected &&
+        filePath &&
+        isInsideRepo(repoRoot, dir, filePath) &&
+        (event.tool === "edit" || event.tool === "write")
+      ) {
         const record = event.input as Record<string, unknown>
         const payload = {
           cwd: dir,
@@ -347,20 +447,68 @@ export default Plugin.define({
     })
     disposers.push(() => beforeReg.dispose())
 
-    if (hasFormatAndLint || hasFormatTouched) {
-      const afterReg = await ctx.tool.hook("execute.after", async (event) => {
-        if (event.status !== "completed") return
-        if (hasFormatAndLint && (event.tool === "edit" || event.tool === "write")) {
-          const filePath = extractFilePath(event.input)
-          if (filePath && isInsideRepo(repoRoot, dir, filePath)) {
+    const afterReg = await ctx.tool.hook("execute.after", async (event) => {
+      if (event.status !== "completed") return
+      if (repoRoot && (event.tool === "edit" || event.tool === "write")) {
+        const filePath = extractFilePath(event.input)
+        if (filePath && isInsideRepo(repoRoot, dir, filePath)) {
+          dirtySessions.add(event.sessionID)
+          if (hasFormatAndLint) {
             await runNodeHook(formatAndLint, { tool_input: { file_path: filePath }, cwd: dir }, repoRoot, 60_000)
           }
         }
-        if (hasFormatTouched && event.tool === "shell") {
+      }
+      if (repoRoot && event.tool === "shell") {
+        dirtySessions.add(event.sessionID)
+        if (hasFormatTouched) {
           await runNodeHook(formatTouched, { cwd: dir }, repoRoot, 60_000)
         }
+      }
+    })
+    disposers.push(() => afterReg.dispose())
+
+    if (repoRoot && hasCheckTurn) {
+      const promptReg = await ctx.session.hook("prompt", (event) => {
+        if (!event.metadata || event.metadata.source !== "claude-compat:check-turn") {
+          stopHookActive.delete(event.sessionID)
+        }
       })
-      disposers.push(() => afterReg.dispose())
+      disposers.push(() => promptReg.dispose())
+
+      const controller = new AbortController()
+      disposers.push(() => controller.abort())
+
+      void (async () => {
+        try {
+          for await (const event of ctx.event.subscribe({
+            types: ["session.execution.succeeded"],
+            signal: controller.signal,
+          })) {
+            const sessionID = event.data.sessionID
+            if (!dirtySessions.has(sessionID)) continue
+            dirtySessions.delete(sessionID)
+            if (stopHookActive.has(sessionID)) {
+              stopHookActive.delete(sessionID)
+              continue
+            }
+            const info = await ctx.session.get({ sessionID }).catch(() => undefined)
+            if (!info || info.parentID) continue
+            const res = await runNodeHook(checkTurn, { cwd: dir, stop_hook_active: false }, repoRoot, 300_000)
+            const verdict = parseStopDecision(res.stdout)
+            if (verdict?.decision === "block" && verdict.reason) {
+              stopHookActive.add(sessionID)
+              await ctx.session
+                .prompt({
+                  sessionID,
+                  text: verdict.reason,
+                  delivery: "queue",
+                  metadata: { source: "claude-compat:check-turn" },
+                })
+                .catch(() => {})
+            }
+          }
+        } catch {}
+      })()
     }
 
     return () => {

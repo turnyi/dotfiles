@@ -21,21 +21,32 @@ case "${1:-}" in
   window | w | tab) direction=window; shift ;;
 esac
 
-[ -n "${TMUX:-}" ] || die 'not inside tmux — run this from a claude session in a tmux pane'
+[ -n "${TMUX:-}" ] || die 'not inside tmux — run this from an agent session in a tmux pane'
 
-session="${CLAUDE_CODE_SESSION_ID:-}"
-if [ -z "$session" ]; then
-  # Not launched from inside Claude: fall back to the newest transcript for
-  # this directory, which is the conversation Claude is appending to right now.
-  f=$(ls -t "$PROJECTS/$(encode_dir "$PWD")"/*.jsonl 2>/dev/null | head -1) || true
-  [ -n "${f:-}" ] || die "no claude conversation found for $PWD"
-  session="${f##*/}"; session="${session%.jsonl}"
-fi
+if [ -n "${OPENCODE_SESSION_ID:-}" ]; then
+  opencode_bin="$(command -v opencode || echo opencode)"
+  forked="$("$opencode_bin" api post "/api/session/${OPENCODE_SESSION_ID}/fork" --data '{}' 2>/dev/null | jq -r '.data.id // .id // empty')"
+  [ -n "$forked" ] || die "failed to fork opencode session $OPENCODE_SESSION_ID"
+  session="$forked"
+  cmd="$opencode_bin --session $forked"
+  if [ "$#" -gt 0 ]; then
+    cmd="$cmd --prompt $(printf '%q' "$*")"
+  fi
+else
+  session="${CLAUDE_CODE_SESSION_ID:-}"
+  if [ -z "$session" ]; then
+    # Not launched from inside Claude: fall back to the newest transcript for
+    # this directory, which is the conversation Claude is appending to right now.
+    f=$(ls -t "$PROJECTS/$(encode_dir "$PWD")"/*.jsonl 2>/dev/null | head -1) || true
+    [ -n "${f:-}" ] || die "no claude conversation found for $PWD"
+    session="${f##*/}"; session="${session%.jsonl}"
+  fi
 
-claude_bin="$(command -v claude || echo claude)"
-cmd="$claude_bin --resume $session --fork-session --dangerously-skip-permissions"
-if [ "$#" -gt 0 ]; then
-  cmd="$cmd $(printf '%q' "$*")"
+  claude_bin="$(command -v claude || echo claude)"
+  cmd="$claude_bin --resume $session --fork-session --dangerously-skip-permissions"
+  if [ "$#" -gt 0 ]; then
+    cmd="$cmd $(printf '%q' "$*")"
+  fi
 fi
 
 case "$direction" in

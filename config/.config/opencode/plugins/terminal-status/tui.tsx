@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { mkdir, rename, writeFile } from "node:fs/promises"
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -9,31 +8,14 @@ import { Plugin, usePlugin } from "@opencode/plugin/tui"
 
 const execFileAsync = promisify(execFile)
 
-interface GitSnapshot {
-  root: string
-  branch: string
-  worktree: string
-  ticket: string
-  ins: number
-  del: number
-}
-
-interface PrSnapshot {
-  text: string
-  state: "open" | "merged" | "closed"
-}
-
 interface VerifySnapshot {
   text: string
   tone: "success" | "error" | "warning"
 }
 
-interface EnvSnapshot {
-  dirLabel: string
+interface StatusSnapshot {
   bookmark: string
-  git?: GitSnapshot
-  pr?: PrSnapshot
-  slot?: string
+  ticket: string
   verify?: VerifySnapshot
 }
 
@@ -44,26 +26,6 @@ async function runCmd(cmd: string, args: string[], cwd?: string, timeout = 3000)
   } catch {
     return ""
   }
-}
-
-function abbreviateHome(dir: string): string {
-  const home = os.homedir()
-  if (dir === home) return "~"
-  if (dir.startsWith(`${home}/`)) return `~/${dir.slice(home.length + 1)}`
-  return dir
-}
-
-function shortDir(dir: string): string {
-  const rel = abbreviateHome(dir)
-  const parts = rel.split("/").filter(Boolean)
-  if (parts.length <= 2) return rel
-  return `${parts[0] === "~" ? "~/" : ""}${parts.slice(-2).join("/")}`
-}
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}m`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
-  return String(n)
 }
 
 function readBookmark(sessionID?: string): string {
@@ -81,147 +43,17 @@ function readBookmark(sessionID?: string): string {
   return ""
 }
 
-function parseShortstat(stat: string): { ins: number; del: number } {
-  const insMatch = /(\d+)\s+insertion/.exec(stat)
-  const delMatch = /(\d+)\s+deletion/.exec(stat)
-  return {
-    ins: insMatch ? Number(insMatch[1]) : 0,
-    del: delMatch ? Number(delMatch[1]) : 0,
-  }
-}
-
-async function readGitSnapshot(cwd: string): Promise<GitSnapshot | undefined> {
-  const gitDir = await runCmd("git", ["-C", cwd, "rev-parse", "--git-dir"])
-  if (!gitDir) return undefined
-  const [root, branchRaw, unstaged, staged] = await Promise.all([
+async function readTicketAndRoot(cwd: string): Promise<{ root: string; ticket: string }> {
+  const [root, branch] = await Promise.all([
     runCmd("git", ["-C", cwd, "rev-parse", "--show-toplevel"]),
     runCmd("git", ["-C", cwd, "symbolic-ref", "--short", "HEAD"]),
-    runCmd("git", ["-C", cwd, "diff", "--shortstat"]),
-    runCmd("git", ["-C", cwd, "diff", "--cached", "--shortstat"]),
   ])
-  const worktreeMarker = "/worktrees/"
-  const wtIdx = gitDir.lastIndexOf(worktreeMarker)
-  const worktree = wtIdx >= 0 ? gitDir.slice(wtIdx + worktreeMarker.length) : "main"
-  const branch = branchRaw || "(detached)"
-  const ticketMatch = /en-\d+/i.exec(branch)
-  const a = parseShortstat(unstaged)
-  const b = parseShortstat(staged)
-  return {
-    root: root || cwd,
-    branch,
-    worktree,
-    ticket: ticketMatch ? ticketMatch[0].toUpperCase() : "",
-    ins: a.ins + b.ins,
-    del: a.del + b.del,
-  }
-}
-
-const prRefreshing = new Set<string>()
-
-function prCacheKey(root: string, branch: string): string {
-  let hash = 2166136261
-  const text = `${root}\n${branch}`
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-  return (hash >>> 0).toString(16)
-}
-
-function parsePrCache(value: string): PrSnapshot | undefined {
-  const trimmed = value.trim()
-  if (!trimmed || trimmed === "none") return undefined
-  const [num, state] = trimmed.split(/\s+/)
-  if (!num) return undefined
-  if (state === "MERGED") return { text: `󰓂 #${num} merged`, state: "merged" }
-  if (state === "CLOSED") return { text: `󰓂 #${num} closed`, state: "closed" }
-  return { text: `󰓂 #${num}`, state: "open" }
-}
-
-async function readPrSnapshot(root: string, branch: string): Promise<PrSnapshot | undefined> {
-  if (!branch || branch === "(detached)") return undefined
-  if (["main", "master", "staging", "develop"].includes(branch)) return undefined
-
-  const cacheDir = path.join(os.tmpdir(), "opencode-statusline-pr")
-  const key = prCacheKey(root, branch)
-  const cacheFile = path.join(cacheDir, key)
-  const ttlMs = 120_000
-
-  const refresh = async () => {
-    if (prRefreshing.has(key)) return
-    prRefreshing.add(key)
-    try {
-      await mkdir(cacheDir, { recursive: true })
-      const out = await runCmd(
-        "gh",
-        ["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,state"],
-        root,
-        6000,
-      )
-      let value = "none"
-      if (out) {
-        const parsed = JSON.parse(out) as Array<{ number?: number; state?: string }>
-        const first = parsed[0]
-        if (first?.number) value = `${first.number} ${first.state ?? "OPEN"}`
-      }
-      const tmp = `${cacheFile}.tmp`
-      await writeFile(tmp, value, "utf8")
-      await rename(tmp, cacheFile)
-    } catch {} finally {
-      prRefreshing.delete(key)
-    }
-  }
-
-  if (existsSync(cacheFile)) {
-    try {
-      const age = Date.now() - statSync(cacheFile).mtimeMs
-      if (age > ttlMs) void refresh()
-      return parsePrCache(readFileSync(cacheFile, "utf8"))
-    } catch {
-      return undefined
-    }
-  }
-
-  void refresh()
-  return undefined
-}
-
-async function readCentinelSlot(cwd: string): Promise<string | undefined> {
-  const slotsDir = path.join(os.homedir(), ".centinel-v2-slots")
-  if (!existsSync(slotsDir)) return undefined
-  try {
-    const locks = readdirSync(slotsDir).filter((file) => file.startsWith("slot-") && file.endsWith(".lock"))
-    for (const file of locks) {
-      const content = readFileSync(path.join(slotsDir, file), "utf8")
-      const fields = Object.fromEntries(
-        content
-          .split(/\r?\n/)
-          .filter((line) => line.includes("="))
-          .map((line) => {
-            const idx = line.indexOf("=")
-            return [line.slice(0, idx), line.slice(idx + 1)]
-          }),
-      )
-      const worktree = fields.worktree
-      if (!worktree || !cwd.startsWith(worktree)) continue
-      const slot = fields.slot
-      if (!slot) continue
-      const runningOut = await runCmd("docker", ["ps", "--format", "{{.Names}}"], undefined, 2500)
-      const running = new Set(runningOut.split(/\r?\n/).filter(Boolean))
-      const parts = [`⧉ s${slot}`]
-      for (const svc of ["web", "api"]) {
-        const port = fields[`${svc}Port`]
-        if (!port) continue
-        const up = running.has(`centinel-${svc}-slot${slot}`)
-        parts.push(up ? `:${port}` : `:${port}↓`)
-      }
-      return parts.join(" ")
-    }
-  } catch {}
-  return undefined
+  const match = /en-\d+/i.exec(branch)
+  return { root, ticket: match ? match[0].toUpperCase() : "" }
 }
 
 function readVerifySnapshot(root: string): VerifySnapshot | undefined {
+  if (!root) return undefined
   const jobsDir = path.join(os.homedir(), ".centinel-v2-slots", "verify-jobs")
   if (existsSync(jobsDir)) {
     try {
@@ -299,18 +131,19 @@ function readVerifySnapshot(root: string): VerifySnapshot | undefined {
   }
 }
 
-async function collectEnv(cwd: string, sessionID?: string): Promise<EnvSnapshot> {
-  const [git, slot] = await Promise.all([readGitSnapshot(cwd), readCentinelSlot(cwd)])
-  const pr = git ? await readPrSnapshot(git.root, git.branch) : undefined
-  const verify = git ? readVerifySnapshot(git.root) : undefined
+async function collectStatus(cwd: string, sessionID?: string): Promise<StatusSnapshot> {
+  const { root, ticket } = await readTicketAndRoot(cwd)
   return {
-    dirLabel: shortDir(cwd),
     bookmark: readBookmark(sessionID),
-    git,
-    pr,
-    slot,
-    verify,
+    ticket,
+    verify: readVerifySnapshot(root),
   }
+}
+
+function truncateTitle(title: string, max = 56): string {
+  const clean = title.replace(/\s+/g, " ").trim()
+  if (clean.length <= max) return clean
+  return `${clean.slice(0, max - 1)}…`
 }
 
 function setTmuxOptions(pane: string, opts: Record<string, string | undefined>, refresh = false): void {
@@ -331,9 +164,80 @@ function setTmuxOptions(pane: string, opts: Record<string, string | undefined>, 
   execFile("tmux", args, () => {})
 }
 
+function notifyFileFor(pane: string): string {
+  return path.join(os.tmpdir(), `claude-notify${pane.replace(/%/g, ".")}`)
+}
+
+function closeDesktopNotification(pane: string): void {
+  const file = notifyFileFor(pane)
+  if (!existsSync(file)) return
+  try {
+    const id = readFileSync(file, "utf8").trim()
+    unlinkSync(file)
+    if (!id) return
+    execFile(
+      "gdbus",
+      [
+        "call",
+        "--session",
+        "--dest",
+        "org.freedesktop.Notifications",
+        "--object-path",
+        "/org/freedesktop/Notifications",
+        "--method",
+        "org.freedesktop.Notifications.CloseNotification",
+        id,
+      ],
+      () => {},
+    )
+  } catch {}
+}
+
+function sendDesktopNotification(pane: string, state: "asking" | "blocked"): void {
+  closeDesktopNotification(pane)
+  execFile(
+    "tmux",
+    ["display-message", "-p", "-t", pane, "#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"],
+    (_err, stdout) => {
+      const [loc = "", cwd = ""] = stdout.trim().split("\t")
+      const dir = path.basename(cwd) || cwd
+      const title = state === "asking" ? `OpenCode is asking · ${loc}` : `OpenCode is blocked · ${loc}`
+      const body = state === "asking" ? `${dir} — waiting on your answer` : `${dir} — needs permission`
+      execFile(
+        "notify-send",
+        ["-p", "-u", "critical", "-a", "opencode", "-i", "utilities-terminal", title, body],
+        (_nErr, nOut) => {
+          const id = nOut?.trim()
+          if (!id) return
+          try {
+            writeFileSync(notifyFileFor(pane), id, "utf8")
+          } catch {}
+        },
+      )
+    },
+  )
+}
+
+function extractLastAssistantLine(messages: readonly unknown[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i] as { type?: string; content?: Array<{ type?: string; text?: string }> }
+    if (msg?.type !== "assistant" || !Array.isArray(msg.content)) continue
+    for (let j = msg.content.length - 1; j >= 0; j--) {
+      const part = msg.content[j]
+      if (part?.type !== "text" || typeof part.text !== "string") continue
+      const line = part.text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find(Boolean)
+      if (line) return line.slice(0, 160)
+    }
+  }
+  return ""
+}
+
 function StatusStrip(props: { sessionID?: string }) {
   const context = usePlugin()
-  const [env, setEnv] = createSignal<EnvSnapshot>({ dirLabel: "" , bookmark: "" })
+  const [snap, setSnap] = createSignal<StatusSnapshot>({ bookmark: "", ticket: "" })
   const [tick, setTick] = createSignal(0)
 
   const currentLocation = createMemo(() => {
@@ -347,13 +251,20 @@ function StatusStrip(props: { sessionID?: string }) {
 
   const currentDir = createMemo(() => currentLocation()?.directory ?? process.cwd())
 
+  const sessionTitle = createMemo(() => {
+    const sid = props.sessionID
+    if (!sid) return ""
+    const raw = context.data.session.get(sid)?.title ?? ""
+    return raw ? truncateTitle(raw) : ""
+  })
+
   createEffect(() => {
     const cwd = currentDir()
     const sid = props.sessionID
     tick()
     let cancelled = false
-    void collectEnv(cwd, sid).then((snap) => {
-      if (!cancelled) setEnv(snap)
+    void collectStatus(cwd, sid).then((next) => {
+      if (!cancelled) setSnap(next)
     })
     onCleanup(() => {
       cancelled = true
@@ -369,145 +280,50 @@ function StatusStrip(props: { sessionID?: string }) {
     stopInt()
   })
 
-  const contextUsage = createMemo(() => {
-    const sid = props.sessionID
-    if (!sid) return undefined
-    const messages = context.data.session.message.list(sid) ?? []
-    const last = [...messages].reverse().find((m) => m.type === "assistant" && m.tokens)
-    if (!last || last.type !== "assistant" || !last.tokens) return undefined
-    const t = last.tokens
-    const total = (t.input ?? 0) + (t.output ?? 0) + (t.reasoning ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0)
-    if (total <= 0) return undefined
-    const models = context.data.location.model.list(currentLocation()) ?? []
-    const info = models.find((m) => m.providerID === last.model?.providerID && m.id === last.model?.id)
-    const percent = info?.limit?.context ? Math.round((total / info.limit.context) * 100) : undefined
-    return { total, percent }
-  })
-
-  const activeSubs = createMemo(() => {
-    const sid = props.sessionID
-    if (!sid) return 0
-    const family = context.data.session.family(sid) ?? []
-    let running = 0
-    for (const id of family) {
-      if (id === sid) continue
-      const status = context.data.session.status(id)
-      if (status === "running") running++
-    }
-    return running
-  })
-
-  const branchLabel = createMemo(() => {
-    const git = env().git
-    if (!git) return ""
-    const base = git.ticket || git.branch.replace(/^[^/]+\//, "")
-    if (git.worktree !== "main" && !git.branch.toLowerCase().includes(git.worktree.toLowerCase())) {
-      return `${base}@${git.worktree}`
-    }
-    return base
-  })
-
+  const hasIdentity = createMemo(() => Boolean(snap().bookmark || snap().ticket || sessionTitle()))
   const sepColor = () => context.theme.text.faint ?? context.theme.text.muted
-  const ctxColor = () => {
-    const pct = contextUsage()?.percent ?? 0
-    if (pct >= 85) return context.theme.text.feedback.error.base
-    if (pct >= 60) return context.theme.text.feedback.warning.base
-    return context.theme.text.muted
-  }
 
   return (
-    <box flexDirection="row" gap={1} flexShrink={1}>
-      <Show when={env().bookmark}>
-        <text fg={context.theme.hue.yellow[200]}>{env().bookmark}</text>
-      </Show>
+    <Show when={hasIdentity() || snap().verify}>
+      <box flexDirection="row" gap={1} flexShrink={1}>
+        <Show when={snap().bookmark}>
+          <text fg={context.theme.hue.yellow[200]}>{snap().bookmark}</text>
+        </Show>
 
-      <Show
-        when={env().git}
-        fallback={<text fg={context.theme.hue.cyan[200]}>󰷏 {env().dirLabel}</text>}
-      >
-        {(git) => (
-          <>
-            <Show when={!git().ticket}>
-              <text fg={context.theme.hue.cyan[200]}>󰷏 {env().dirLabel}</text>
-              <text fg={sepColor()}>·</text>
-            </Show>
-            <text fg={context.theme.hue.purple[200]}>󰘬 {branchLabel()}</text>
-            <Show when={git().ins > 0 || git().del > 0}>
-              <text fg={sepColor()}>·</text>
-              <box flexDirection="row" gap={0}>
-                <text fg={context.theme.hue.green[200]}>+{git().ins}</text>
-                <text fg={sepColor()}>/</text>
-                <text fg={context.theme.hue.red[200]}>-{git().del}</text>
-              </box>
-            </Show>
-          </>
-        )}
-      </Show>
+        <Show when={snap().ticket}>
+          <text fg={context.theme.hue.purple[200]}>󰘬 {snap().ticket}</text>
+        </Show>
 
-      <Show when={env().pr}>
-        {(pr) => (
-          <>
-            <text fg={sepColor()}>·</text>
-            <text
-              fg={
-                pr().state === "merged"
-                  ? context.theme.hue.purple[200]
-                  : pr().state === "closed"
-                    ? context.theme.text.muted
-                    : context.theme.hue.cyan[200]
-              }
-            >
-              {pr().text}
-            </text>
-          </>
-        )}
-      </Show>
+        <Show when={snap().ticket && sessionTitle()}>
+          <text fg={sepColor()}>·</text>
+        </Show>
 
-      <Show when={env().slot}>
-        {(slot) => (
-          <>
-            <text fg={sepColor()}>·</text>
-            <text fg={context.theme.hue.green[200]}>{slot()}</text>
-          </>
-        )}
-      </Show>
+        <Show when={sessionTitle()}>
+          <text fg={context.theme.text.base}>{sessionTitle()}</text>
+        </Show>
 
-      <Show when={env().verify}>
-        {(verify) => (
-          <>
-            <text fg={sepColor()}>·</text>
-            <text
-              fg={
-                verify().tone === "success"
-                  ? context.theme.text.feedback.success.base
-                  : verify().tone === "error"
-                    ? context.theme.text.feedback.error.base
-                    : context.theme.text.feedback.warning.base
-              }
-            >
-              {verify().text}
-            </text>
-          </>
-        )}
-      </Show>
-
-      <Show when={contextUsage()}>
-        {(usage) => (
-          <>
-            <text fg={sepColor()}>·</text>
-            <text fg={ctxColor()}>
-              {formatTokens(usage().total)}
-              {usage().percent !== undefined ? ` ${usage().percent}%` : ""}
-            </text>
-          </>
-        )}
-      </Show>
-
-      <Show when={activeSubs() > 0}>
-        <text fg={sepColor()}>·</text>
-        <text fg={context.theme.hue.orange[200]}>↳ {activeSubs()}</text>
-      </Show>
-    </box>
+        <Show when={snap().verify}>
+          {(verify) => (
+            <>
+              <Show when={hasIdentity()}>
+                <text fg={sepColor()}>·</text>
+              </Show>
+              <text
+                fg={
+                  verify().tone === "success"
+                    ? context.theme.text.feedback.success.base
+                    : verify().tone === "error"
+                      ? context.theme.text.feedback.error.base
+                      : context.theme.text.feedback.warning.base
+                }
+              >
+                {verify().text}
+              </text>
+            </>
+          )}
+        </Show>
+      </box>
+    </Show>
   )
 }
 
@@ -534,21 +350,31 @@ export default Plugin.define({
       const runningSubs = new Set<string>()
       let currentState = ""
 
-      const stampState = (state: string, sessionID?: string) => {
-        if (state === currentState) return
+      const stampState = (state: string, sessionID?: string, extra?: Record<string, string>) => {
+        const unchanged = state === currentState && !extra
+        if (unchanged) return
+        const prev = currentState
         currentState = state
         const now = String(Math.floor(Date.now() / 1000))
         setTmuxOptions(
           pane,
           {
             "@claude_state": state,
-            "@claude_state_since": now,
+            ...(state !== prev ? { "@claude_state_since": now } : {}),
             ...(sessionID ? { "@claude_session": sessionID } : {}),
             "@claude_started": started,
             "@claude_subs": String(runningSubs.size),
+            ...extra,
           },
           true,
         )
+        if (state !== prev) {
+          if (state === "asking" || state === "blocked") {
+            sendDesktopNotification(pane, state)
+          } else {
+            closeDesktopNotification(pane)
+          }
+        }
       }
 
       const isSubagent = (sessionID: string) => Boolean(context.data.session.get(sessionID)?.parentID)
@@ -578,7 +404,9 @@ export default Plugin.define({
             setTmuxOptions(pane, { "@claude_subs": String(runningSubs.size) }, true)
             return
           }
-          stampState("done", sid)
+          const messages = context.data.session.message.list(sid) ?? []
+          const last = extractLastAssistantLine(messages)
+          stampState("done", sid, last ? { "@claude_last": last } : undefined)
         }),
         context.data.on("session.execution.interrupted", (event) => {
           const sid = event.data.sessionID
@@ -616,6 +444,7 @@ export default Plugin.define({
       )
 
       cleanups.push(() => {
+        closeDesktopNotification(pane)
         setTmuxOptions(
           pane,
           {
@@ -624,6 +453,10 @@ export default Plugin.define({
             "@claude_session": undefined,
             "@claude_started": undefined,
             "@claude_subs": undefined,
+            "@claude_last": undefined,
+            "@claude_task": undefined,
+            "@claude_task_since": undefined,
+            "@claude_tasks": undefined,
           },
           true,
         )

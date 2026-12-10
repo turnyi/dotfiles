@@ -2,8 +2,8 @@
 # Compose one message and send it to EVERY running Claude pane (with a confirm).
 set -u
 
-fmt=$'#{pane_id}\t#{pane_current_command}'
-panes="$(tmux list-panes -a -F "$fmt" 2>/dev/null | awk -F'\t' '$2=="claude"{print $1}')"
+fmt=$'#{pane_id}\t#{pane_current_command}\t#{@claude_state}'
+panes="$(tmux list-panes -a -F "$fmt" 2>/dev/null | awk -F'\t' '$2=="claude" || $2=="opencode" || $3!="" {print $1}')"
 count="$(printf '%s\n' "$panes" | grep -c .)"
 
 printf '\033[2J\033[H'

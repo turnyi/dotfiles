@@ -18,4 +18,4 @@ Instructions in `~/.claude/CLAUDE.md`, project `CLAUDE.md`, and `.claude/skills/
 
 ## Verification Hook Parity
 
-- OpenCode V2 does not run a blocking `Stop` hook on turn end. When working in a repository with `.claude/hooks/check-turn.mjs` (such as `centinel-v2`), explicitly run the repo's impacted typecheck and lint checks on changed files before finishing a coding turn (`bash scripts/dev/typecheck-impacted.sh <files>`, `pnpm lint:changed`, `pnpm check`).
+- `dotfiles.claude-compat` bridges `.claude/hooks/*` (including turn-end `check-turn.mjs`) and path-scoped `.claude/rules/*.md`. When running without it, explicitly run the repo's impacted typecheck and lint checks before finishing a coding turn (`bash scripts/dev/typecheck-impacted.sh <files>`, `pnpm lint:changed`, `pnpm check`).
