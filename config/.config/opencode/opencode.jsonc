@@ -1,0 +1,139 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "~/.config/opencode/opencode-adapter.md"
+  ],
+  "experimental": {
+    "todo": true
+  },
+  "permissions": [
+    {
+      "action": "*",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": ".env",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.env",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": ".env.local",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.env.local",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": ".env.secrets",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.env.secrets",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": ".env.merged",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.env.merged",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": ".env.dev",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.env.dev",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": ".env.stg",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.env.stg",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": ".env.prd",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.env.prd",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "gh pr merge --admin *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push --force *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push -f *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git reset --hard *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout -- *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash pop *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash drop *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash clear *",
+      "effect": "deny"
+    }
+  ],
+  "mcp": {
+    "servers": {
+      "posthog": {
+        "type": "remote",
+        "url": "https://mcp.posthog.com/mcp"
+      }
+    }
+  }
+}

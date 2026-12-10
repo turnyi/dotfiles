@@ -69,6 +69,17 @@ if $PERSONAL; then
     ln -sfn "${skill%/}" "$HOME/.claude/skills/$name"
     echo "  ✅ ~/.claude/skills/$name → config/claude/skills/$name"
   done
+
+  # Link OpenCode V2 config individually — ~/.config/opencode also holds runtime
+  # files (service.json, node_modules), and intentionally omits AGENTS.md so
+  # OpenCode keeps falling back to ~/.claude/CLAUDE.md.
+  echo -e "\n⚡ Linking OpenCode config..."
+  mkdir -p "$CONFIG_DIR/opencode"
+  for entry in opencode.jsonc cli.json opencode-adapter.md themes plugins; do
+    [ -e "$CONFIG_PATH/opencode/$entry" ] || continue
+    ln -sfn "$CONFIG_PATH/opencode/$entry" "$CONFIG_DIR/opencode/$entry"
+    echo "  ✅ ~/.config/opencode/$entry → config/.config/opencode/$entry"
+  done
 fi
 
 # Register the custom Claude Code status line (★ bookmark marker + dir ·
