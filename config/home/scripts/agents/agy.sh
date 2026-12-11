@@ -11,7 +11,7 @@ agent_agy_strip_title() {
   local title="$1"
   title="${title#AG | }"
   case "$title" in
-    agy | "agy --"* | "antigravity" | "antigravity --"*)
+    agy | "agy -"* | "antigravity" | "antigravity -"*)
       AGENT_STRIPPED_TITLE=""
       return 0
       ;;
