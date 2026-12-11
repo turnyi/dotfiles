@@ -17,7 +17,9 @@
 # add into <repo>-worktrees/<name> on <prefix>/<name>, then the package manager's install.
 set -u
 
-S="$(cd "$(dirname "$0")" && pwd)"
+S="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# shellcheck source=agent-lib.sh
+source "$S/agent-lib.sh"
 die() { printf '✗ %s\n' "$*" >&2; exit 1; }
 
 main_root() {
@@ -46,13 +48,10 @@ windows_on() {
 }
 
 open_window() {
-  local path="$1" prompt="${2:-}" name
+  local path="$1" prompt="${2:-}" agent="${3:-${DEFAULT_AGENT:-claude}}" name cmd
   name="$(basename "$path")"
-  if [ -n "$prompt" ]; then
-    tmux new-window -n "$name" -c "$path" "exec claude \"\$0\"" "$prompt"
-  else
-    tmux new-window -n "$name" -c "$path" "exec claude --continue || exec claude"
-  fi
+  cmd="$(agent_launch_cmd "$agent" "$prompt")"
+  tmux new-window -n "$name" -c "$path" "$cmd"
 }
 
 install_deps() {
@@ -85,19 +84,20 @@ create_one() {
 }
 
 cmd_add() {
-  local name="" prompt="" budget="" count=1 base="" no_claude=0
+  local name="" prompt="" budget="" count=1 base="" no_claude=0 agent="${DEFAULT_AGENT:-claude}"
   while [ $# -gt 0 ]; do
     case "$1" in
       -p|--prompt) prompt="$2"; shift 2 ;;
       --budget) budget="$2"; shift 2 ;;
       --count) count="$2"; shift 2 ;;
       --base) base="$2"; shift 2 ;;
-      --no-claude) no_claude=1; shift ;;
+      --agent) agent="$2"; shift 2 ;;
+      --no-claude|--no-agent) no_claude=1; shift ;;
       -*) die "unknown flag $1" ;;
       *) [ -z "$name" ] || die "one name only"; name="$1"; shift ;;
     esac
   done
-  [ -n "$name" ] || die "usage: claude-wt add <name> [-p prompt] [--budget 45m] [--count N]"
+  [ -n "$name" ] || die "usage: claude-wt add <name> [-p prompt] [--budget 45m] [--count N] [--agent id]"
   local root; root="$(main_root)"
   [ -n "$budget" ] && prompt="budget $budget. $prompt"
   local i path
@@ -105,7 +105,7 @@ cmd_add() {
     local n="$name"; [ "$count" -gt 1 ] && n="$name-$i"
     path="$(create_one "$root" "$n" "$base")"
     printf '✓ %s\n' "$path"
-    [ "$no_claude" = 1 ] || open_window "$path" "$prompt"
+    [ "$no_claude" = 1 ] || open_window "$path" "$prompt" "$agent"
   done
 }
 

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -7,6 +7,7 @@ import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-j
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 
 const execFileAsync = promisify(execFile)
+const AGENT_STATE_SCRIPT = path.join(os.homedir(), "scripts", "agent-state.sh")
 
 interface VerifySnapshot {
   text: string
@@ -146,76 +147,9 @@ function truncateTitle(title: string, max = 56): string {
   return `${clean.slice(0, max - 1)}…`
 }
 
-function setTmuxOptions(pane: string, opts: Record<string, string | undefined>, refresh = false): void {
-  const args: string[] = []
-  for (const [key, val] of Object.entries(opts)) {
-    if (args.length > 0) args.push(";")
-    if (val === undefined) {
-      args.push("set-option", "-pu", "-t", pane, key)
-    } else {
-      args.push("set-option", "-p", "-t", pane, key, val)
-    }
-  }
-  if (refresh) {
-    if (args.length > 0) args.push(";")
-    args.push("refresh-client", "-S")
-  }
-  if (args.length === 0) return
-  execFile("tmux", args, () => {})
-}
-
-function notifyFileFor(pane: string): string {
-  return path.join(os.tmpdir(), `claude-notify${pane.replace(/%/g, ".")}`)
-}
-
-function closeDesktopNotification(pane: string): void {
-  const file = notifyFileFor(pane)
-  if (!existsSync(file)) return
-  try {
-    const id = readFileSync(file, "utf8").trim()
-    unlinkSync(file)
-    if (!id) return
-    execFile(
-      "gdbus",
-      [
-        "call",
-        "--session",
-        "--dest",
-        "org.freedesktop.Notifications",
-        "--object-path",
-        "/org/freedesktop/Notifications",
-        "--method",
-        "org.freedesktop.Notifications.CloseNotification",
-        id,
-      ],
-      () => {},
-    )
-  } catch {}
-}
-
-function sendDesktopNotification(pane: string, state: "asking" | "blocked"): void {
-  closeDesktopNotification(pane)
-  execFile(
-    "tmux",
-    ["display-message", "-p", "-t", pane, "#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"],
-    (_err, stdout) => {
-      const [loc = "", cwd = ""] = stdout.trim().split("\t")
-      const dir = path.basename(cwd) || cwd
-      const title = state === "asking" ? `OpenCode is asking · ${loc}` : `OpenCode is blocked · ${loc}`
-      const body = state === "asking" ? `${dir} — waiting on your answer` : `${dir} — needs permission`
-      execFile(
-        "notify-send",
-        ["-p", "-u", "critical", "-a", "opencode", "-i", "utilities-terminal", title, body],
-        (_nErr, nOut) => {
-          const id = nOut?.trim()
-          if (!id) return
-          try {
-            writeFileSync(notifyFileFor(pane), id, "utf8")
-          } catch {}
-        },
-      )
-    },
-  )
+function runAgentState(args: string[]): void {
+  if (!existsSync(AGENT_STATE_SCRIPT)) return
+  execFile(AGENT_STATE_SCRIPT, args, () => {})
 }
 
 function extractLastAssistantLine(messages: readonly unknown[]): string {
@@ -371,31 +305,29 @@ export default Plugin.define({
       const runningSubs = new Set<string>()
       let currentState = ""
 
-      const stampState = (state: string, sessionID?: string, extra?: Record<string, string>) => {
-        const unchanged = state === currentState && !extra
-        if (unchanged) return
-        const prev = currentState
+      const stampSubs = () => {
+        runAgentState(["set", "--agent", "opencode", "--pane", pane, "--subs", String(runningSubs.size)])
+      }
+
+      const stampState = (state: string, sessionID?: string, last?: string) => {
+        if (state === currentState && !last) return
         currentState = state
-        const now = String(Math.floor(Date.now() / 1000))
-        setTmuxOptions(
+        const args = [
+          "set",
+          "--agent",
+          "opencode",
+          "--pane",
           pane,
-          {
-            "@claude_state": state,
-            ...(state !== prev ? { "@claude_state_since": now } : {}),
-            ...(sessionID ? { "@claude_session": sessionID } : {}),
-            "@claude_started": started,
-            "@claude_subs": String(runningSubs.size),
-            ...extra,
-          },
-          true,
-        )
-        if (state !== prev) {
-          if (state === "asking" || state === "blocked") {
-            sendDesktopNotification(pane, state)
-          } else {
-            closeDesktopNotification(pane)
-          }
-        }
+          "--state",
+          state,
+          "--started",
+          started,
+          "--subs",
+          String(runningSubs.size),
+        ]
+        if (sessionID) args.push("--session", sessionID)
+        if (last) args.push("--last", last)
+        runAgentState(args)
       }
 
       const isSubagent = (sessionID: string) => Boolean(context.data.session.get(sessionID)?.parentID)
@@ -413,7 +345,7 @@ export default Plugin.define({
           const sid = event.data.sessionID
           if (isSubagent(sid)) {
             runningSubs.add(sid)
-            setTmuxOptions(pane, { "@claude_subs": String(runningSubs.size) }, true)
+            stampSubs()
             return
           }
           stampState("working", sid)
@@ -422,18 +354,18 @@ export default Plugin.define({
           const sid = event.data.sessionID
           if (isSubagent(sid)) {
             runningSubs.delete(sid)
-            setTmuxOptions(pane, { "@claude_subs": String(runningSubs.size) }, true)
+            stampSubs()
             return
           }
           const messages = context.data.session.message.list(sid) ?? []
           const last = extractLastAssistantLine(messages)
-          stampState("done", sid, last ? { "@claude_last": last } : undefined)
+          stampState("done", sid, last || undefined)
         }),
         context.data.on("session.execution.interrupted", (event) => {
           const sid = event.data.sessionID
           if (isSubagent(sid)) {
             runningSubs.delete(sid)
-            setTmuxOptions(pane, { "@claude_subs": String(runningSubs.size) }, true)
+            stampSubs()
             return
           }
           stampState("done", sid)
@@ -442,7 +374,7 @@ export default Plugin.define({
           const sid = event.data.sessionID
           if (isSubagent(sid)) {
             runningSubs.delete(sid)
-            setTmuxOptions(pane, { "@claude_subs": String(runningSubs.size) }, true)
+            stampSubs()
             return
           }
           stampState("done", sid)
@@ -465,22 +397,7 @@ export default Plugin.define({
       )
 
       cleanups.push(() => {
-        closeDesktopNotification(pane)
-        setTmuxOptions(
-          pane,
-          {
-            "@claude_state": undefined,
-            "@claude_state_since": undefined,
-            "@claude_session": undefined,
-            "@claude_started": undefined,
-            "@claude_subs": undefined,
-            "@claude_last": undefined,
-            "@claude_task": undefined,
-            "@claude_task_since": undefined,
-            "@claude_tasks": undefined,
-          },
-          true,
-        )
+        runAgentState(["clear", "--pane", pane])
       })
     }
 

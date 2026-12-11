@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# Compose one message and send it to EVERY running Claude pane (with a confirm).
 set -u
 
-fmt=$'#{pane_id}\t#{pane_current_command}\t#{@claude_state}'
-panes="$(tmux list-panes -a -F "$fmt" 2>/dev/null | awk -F'\t' '$2=="claude" || $2=="opencode" || $3!="" {print $1}')"
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# shellcheck source=agent-lib.sh
+source "$SCRIPT_DIR/agent-lib.sh"
+
+comms_re="$(agent_comms_regex)"
+fmt=$'#{pane_id}\x1f#{pane_current_command}\x1f#{@claude_state}\x1f#{@agent_kind}'
+panes="$(tmux list-panes -a -F "$fmt" 2>/dev/null | agent_unescape_us | awk -F$'\x1f' -v re="$comms_re" '$2 ~ re || $3 != "" || $4 != "" {print $1}')"
 count="$(printf '%s\n' "$panes" | grep -c .)"
 
 printf '\033[2J\033[H'
 printf '\033[1;35m┃ broadcast → %s agent(s)\033[0m\n' "$count"
 printf '\033[2m┃ this message goes to ALL of them · empty Enter cancels\033[0m\n\n'
-[ "$count" -gt 0 ] || { printf 'No Claude panes found.\n'; sleep 1; exit 0; }
+[ "$count" -gt 0 ] || { printf 'No agent panes found.\n'; sleep 1; exit 0; }
 
 IFS= read -r -e -p '❯ ' msg || exit 0
 [ -n "$msg" ] || exit 0

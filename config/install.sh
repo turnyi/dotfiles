@@ -137,6 +137,21 @@ jq --arg cmd "~/scripts/claude-hook-state.sh" '
 ' "$CLAUDE_SETTINGS" >"$tmp" && mv "$tmp" "$CLAUDE_SETTINGS"
 echo "  ✅ PreToolUse/Notification/Stop/UserPromptSubmit/Session*/Subagent* → ~/scripts/claude-hook-state.sh"
 
+echo -e "\n🪐 Registering Antigravity agent state hooks..."
+AGY_HOOKS="$HOME/.gemini/config/hooks.json"
+mkdir -p "$HOME/.gemini/config"
+[ -s "$AGY_HOOKS" ] || echo '{}' >"$AGY_HOOKS"
+tmp="$(mktemp)"
+jq --arg cmd "~/scripts/agy-hook-state.sh" '
+  .["agent-state"] = {
+    SessionStart: [{type: "command", command: ($cmd + " SessionStart"), timeout: 5}],
+    PreToolUse: [{matcher: ".*", hooks: [{type: "command", command: ($cmd + " PreToolUse"), timeout: 5}]}],
+    PostToolUse: [{matcher: "ask_question", hooks: [{type: "command", command: ($cmd + " PostToolUse"), timeout: 5}]}],
+    Stop: [{type: "command", command: ($cmd + " Stop"), timeout: 5}]
+  }
+' "$AGY_HOOKS" >"$tmp" && mv "$tmp" "$AGY_HOOKS"
+echo "  ✅ SessionStart/PreToolUse/PostToolUse/Stop → ~/scripts/agy-hook-state.sh"
+
 # Start every session in bypassPermissions. skipDangerousModePermissionPrompt
 # suppresses the confirmation dialog that mode otherwise shows on each startup.
 if $PERSONAL; then

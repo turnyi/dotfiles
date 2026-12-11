@@ -25,13 +25,11 @@
 # Repos scanned: every repo a live Claude session sits in, plus any listed one per
 # line in ~/.config/claude-fleet/repos.
 
-# tmux before 3.5 prints control characters in -F output as octal text, so the
-# \x1f field separator arrives as the four characters \037.
-unescape_us() { sed 's/\\037/\x1f/g'; }
-
 set -u
 
-S="$(cd "$(dirname "$0")" && pwd)"
+S="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# shellcheck source=agent-lib.sh
+source "$S/agent-lib.sh"
 RUN="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/claude-fleet"
 PRCACHE="$RUN/pr"
 CARDS="$RUN/cards"
@@ -79,15 +77,12 @@ bg_sessions() {
   jq -r '.[] | select(.kind == "background") | [.cwd, .name, .state // "", .status // "", .id // ""] | join("")' "$BGCACHE" 2>/dev/null
 }
 
-pane_fmt="#{pane_id}${US}#{session_name}:#{window_index}.#{pane_index}${US}#{pane_current_command}${US}#{pane_current_path}${US}#{@claude_state}${US}#{@claude_state_since}${US}#{@claude_started}${US}#{@claude_budget}${US}#{@claude_task}${US}#{@claude_task_since}${US}#{@claude_subs}${US}#{@claude_sub_names}${US}#{@claude_last}${US}#{@claude_session}${US}#{@claude_tasks}${US}#{pane_title}"
+pane_fmt="#{pane_id}${US}#{session_name}:#{window_index}.#{pane_index}${US}#{pane_current_command}${US}#{pane_current_path}${US}#{@claude_state}${US}#{@claude_state_since}${US}#{@claude_started}${US}#{@claude_budget}${US}#{@claude_task}${US}#{@claude_task_since}${US}#{@claude_subs}${US}#{@claude_sub_names}${US}#{@claude_last}${US}#{@claude_session}${US}#{@claude_tasks}${US}#{pane_title}${US}#{pane_pid}${US}#{@agent_kind}"
 
-panes() { tmux list-panes -a -F "$pane_fmt" 2>/dev/null | unescape_us | awk -F"$US" '$3 == "claude" || $5 != ""'; }
-
-title_state() {
-  case "$(printf '%s' "$1" | head -c3 | xxd -p 2>/dev/null)" in
-    e2a0* | e2a1* | e2a2* | e2a3*) echo working ;;
-    *) echo done ;;
-  esac
+panes() {
+  local re
+  re="$(agent_comms_regex)"
+  tmux list-panes -a -F "$pane_fmt" 2>/dev/null | agent_unescape_us | awk -F"$US" -v re="$re" '$3 ~ re || $5 != "" || $18 != ""'
 }
 
 # Panes started before the hooks existed carry no @claude_state_since; the agents
@@ -244,16 +239,21 @@ rows() {
 
   while IFS="$US" read -r repo wt branch; do
     [ -n "$wt" ] || continue
-    local id="" loc="" path="" state="" since="" started="" budget="" task="" task_since="" subs="" sub_names="" last="" sess_id="" tasks="" title=""
+    local id="" loc="" cmd="" path="" state="" since="" started="" budget="" task="" task_since="" subs="" sub_names="" last="" sess_id="" tasks="" title="" pid="" kind="" agent_id=""
     local best=""
     while IFS="$US" read -r p_id _ _ p_path _; do
       case "$p_path" in "$wt" | "$wt"/*) [ -z "$best" ] && best="$p_id" ;; esac
     done <<<"$pane_data"
     if [ -n "$best" ]; then
-      IFS="$US" read -r id loc _ path state since started budget task task_since subs sub_names last sess_id tasks title \
+      IFS="$US" read -r id loc cmd path state since started budget task task_since subs sub_names last sess_id tasks title pid kind \
         < <(printf '%s\n' "$pane_data" | awk -F"$US" -v p="$best" '$1 == p')
       seen_panes="$seen_panes $id"
-      [ -n "$state" ] || state="$(title_state "$title")"
+      agent_id_for_pane "$cmd" "$kind"
+      agent_id="$AGENT_RESOLVED_ID"
+      if [ -z "$state" ]; then
+        agent_infer_state "$agent_id" "$pid" "$title"
+        state="$AGENT_INFERRED_STATE"
+      fi
       [ -n "$since" ] || since="$(polled_since "$id")"
     fi
 
@@ -322,10 +322,14 @@ rows() {
     local sess; sess="$(session_label "$id" "$state" "$since" "$started" "$budget" "$subs" "$bg_name" "$bg_state" "$slot" "$slot_alive")"
     [ -n "$tasks" ] && sess="$sess ${c_dim}☑$tasks${c_rst}"
 
-    local what
+    local what clean_title=""
+    if [ -n "$title" ]; then
+      agent_strip_title "$agent_id" "$title"
+      clean_title="$AGENT_STRIPPED_TITLE"
+    fi
     if [ "$state" = working ] && [ -n "$task" ]; then what="$task"
     elif [ -n "$last" ]; then what="$last"
-    elif [ -n "$title" ]; then what="$(printf '%s' "$title" | sed -E 's/^[^ ]+[[:space:]]+//')"
+    elif [ -n "$clean_title" ]; then what="$clean_title"
     elif [ -n "$bg_name" ]; then what="$bg_name"
     else what="$(git -C "$wt" log -1 --format=%s 2>/dev/null)"
     fi
@@ -335,7 +339,7 @@ rows() {
 
     local key="${id:-$wt}"
     jq -nc --arg key "$key" --arg wt "$wt" --arg branch "$branch" --arg base "$base" --arg pane "$id" --arg loc "$loc" \
-      --arg state "$state" --arg since "$since" --arg started "$started" --arg budget "$budget" \
+      --arg agent "$agent_id" --arg state "$state" --arg since "$since" --arg started "$started" --arg budget "$budget" \
       --arg task "$task" --arg task_since "$task_since" --arg subs "$subs" --arg sub_names "$sub_names" --arg last "$last" \
       --arg next "$next" --arg why "$why" --arg dirty "$dirty" --arg ahead "$ahead" \
       --arg slot "$slot" --arg slot_alive "$slot_alive" --arg slot_port "$slot_port" \
@@ -346,10 +350,15 @@ rows() {
     emit "$key" "$prio" "$next" "$(next_color "$next")" "$name" "$prcol" "$sess" "$what" "$(short_label "$id" "$state" "$since" "$subs" "$bg_state")"
   done <<<"$wt_data"
 
-  while IFS="$US" read -r id loc _ path state since started budget task task_since subs sub_names last sess_id tasks title; do
+  while IFS="$US" read -r id loc cmd path state since started budget task task_since subs sub_names last sess_id tasks title pid kind; do
     [ -n "$id" ] || continue
     case " $seen_panes " in *" $id "*) continue ;; esac
-    [ -n "$state" ] || state="$(title_state "$title")"
+    agent_id_for_pane "$cmd" "$kind"
+    local agent_id="$AGENT_RESOLVED_ID"
+    if [ -z "$state" ]; then
+      agent_infer_state "$agent_id" "$pid" "$title"
+      state="$AGENT_INFERRED_STATE"
+    fi
     [ -n "$since" ] || since="$(polled_since "$id")"
     local next prio why
     case "$state" in
@@ -359,12 +368,13 @@ rows() {
       *)       next="idle"; prio=4; why="session idle" ;;
     esac
     local sess; sess="$(session_label "$id" "$state" "$since" "$started" "$budget" "$subs" "" "" "" "")"
-    jq -nc --arg key "$id" --arg wt "$path" --arg pane "$id" --arg loc "$loc" --arg state "$state" --arg since "$since" \
+    jq -nc --arg key "$id" --arg wt "$path" --arg pane "$id" --arg loc "$loc" --arg agent "$agent_id" --arg state "$state" --arg since "$since" \
       --arg started "$started" --arg budget "$budget" --arg task "$task" --arg task_since "$task_since" --arg subs "$subs" \
       --arg sub_names "$sub_names" --arg last "$last" --arg next "$next" --arg why "$why" --arg sess_id "$sess_id" --arg tasks "$tasks" --argjson pr '{"n":null}' \
       '$ARGS.named' >"$CARDS/$(key_hash "$id").json" 2>/dev/null
+    agent_strip_title "$agent_id" "$title"
     emit "$id" "$prio" "$next" "$(next_color "$next")" "${c_loc}$(basename "$path")${c_rst}" "${c_dim}—${c_rst}" "$sess" \
-      "${last:-$(printf '%s' "$title" | sed -E 's/^[^ ]+[[:space:]]+//')}" "$(short_label "$id" "$state" "$since" "$subs" "")"
+      "${last:-${AGENT_STRIPPED_TITLE:-$title}}" "$(short_label "$id" "$state" "$since" "$subs" "")"
   done <<<"$pane_data"
 
   while IFS="$US" read -r cwd bname bstate bstatus bid; do
@@ -392,8 +402,8 @@ card() {
   f="$CARDS/$(key_hash "$key").json"
   [ -f "$f" ] || { printf '%sno card yet — wait for the next refresh%s\n' "$c_dim" "$c_rst"; return; }
   g() { jq -r --arg k "$1" '.[$k] // ""' "$f"; }
-  local wt branch base pane loc state since started budget task task_since subs sub_names last next why dirty ahead slot slot_alive slot_port bg_name
-  wt="$(g wt)"; branch="$(g branch)"; base="$(g base)"; pane="$(g pane)"; loc="$(g loc)"; state="$(g state)"; since="$(g since)"
+  local wt branch base pane loc agent state since started budget task task_since subs sub_names last next why dirty ahead slot slot_alive slot_port bg_name
+  wt="$(g wt)"; branch="$(g branch)"; base="$(g base)"; pane="$(g pane)"; loc="$(g loc)"; agent="$(g agent)"; state="$(g state)"; since="$(g since)"
   started="$(g started)"; budget="$(g budget)"; task="$(g task)"; task_since="$(g task_since)"; subs="$(g subs)"; sub_names="$(g sub_names)"
   last="$(g last)"; next="$(g next)"; why="$(g why)"; dirty="$(g dirty)"; ahead="$(g ahead)"; slot="$(g slot)"; slot_alive="$(g slot_alive)"
   slot_port="$(g slot_port)"; bg_name="$(g bg_name)"; local sess_id; sess_id="$(g sess_id)"
@@ -419,7 +429,7 @@ card() {
       working) sl="${c_cyan}● working for $(human $age)${c_rst}" ;;
       *)       sl="${c_green}✓ idle for $(human $age)${c_rst}" ;;
     esac
-    sl="$sl  ${c_dim}pane $loc${c_rst}"
+    sl="$sl  ${c_dim}${agent:+$(agent_label "$agent") · }pane $loc${c_rst}"
     if [ -n "$started" ]; then
       sl="$sl  ${c_dim}session $(human $((now - started)))${c_rst}"
       if [ -n "$budget" ]; then
@@ -495,7 +505,7 @@ goto() {
     bg:*) tmux new-window "claude attach ${key#bg:}"; return ;;
   esac
   [ -d "$key" ] || exit 0
-  tmux new-window -c "$key" "claude --continue || claude"
+  tmux new-window -c "$key" "$(agent_continue_cmd "${DEFAULT_AGENT:-claude}")"
 }
 
 open_pr() {
