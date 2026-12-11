@@ -142,12 +142,12 @@ AGY_HOOKS="$HOME/.gemini/config/hooks.json"
 mkdir -p "$HOME/.gemini/config"
 [ -s "$AGY_HOOKS" ] || echo '{}' >"$AGY_HOOKS"
 tmp="$(mktemp)"
-jq --arg cmd "~/scripts/agy-hook-state.sh" '
+jq --arg cmd "$HOME/scripts/agy-hook-state.sh" '
   .["agent-state"] = {
-    SessionStart: [{type: "command", command: ($cmd + " SessionStart"), timeout: 5}],
-    PreToolUse: [{matcher: ".*", hooks: [{type: "command", command: ($cmd + " PreToolUse"), timeout: 5}]}],
-    PostToolUse: [{matcher: "ask_question", hooks: [{type: "command", command: ($cmd + " PostToolUse"), timeout: 5}]}],
-    Stop: [{type: "command", command: ($cmd + " Stop"), timeout: 5}]
+    SessionStart: [{type: "command", command: $cmd, timeout: 5}],
+    PreToolUse: [{matcher: ".*", hooks: [{type: "command", command: $cmd, timeout: 5}]}],
+    PostToolUse: [{matcher: "ask_question", hooks: [{type: "command", command: $cmd, timeout: 5}]}],
+    Stop: [{type: "command", command: $cmd, timeout: 5}]
   }
 ' "$AGY_HOOKS" >"$tmp" && mv "$tmp" "$AGY_HOOKS"
 echo "  ✅ SessionStart/PreToolUse/PostToolUse/Stop → ~/scripts/agy-hook-state.sh"

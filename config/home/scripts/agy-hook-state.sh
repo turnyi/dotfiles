@@ -25,6 +25,7 @@ source "$SCRIPT_DIR/agent-state.sh"
 
 tool="$(field '.toolCall.name // .tool_name')"
 session="$(field '.conversationId // .sessionId // .conversation_id // .session_id')"
+[[ -n "$session" ]] || session="${ANTIGRAVITY_CONVERSATION_ID:-}"
 
 case "$event" in
   SessionStart)
