@@ -11,7 +11,7 @@ in="$(cat)"
 IFS=$'\x1f' read -r sid title model dir raw_state pending vim_mode ctx_pct subs_count sub_names \
   < <(printf '%s' "$in" | jq -r '[
     (.conversation_id // .session_id // ""),
-    ((.conversation_title // "") | gsub("[\\r\\n\\u001f]+"; " ")),
+    ((.conversation_title // "") | gsub("[\r\n\u001f]+"; " ")),
     (.model.display_name // .model.id // ""),
     (.workspace.current_dir // .cwd // ""),
     (.agent_state // ""),
