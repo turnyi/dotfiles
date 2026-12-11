@@ -49,6 +49,36 @@ if [[ -n "${TMUX_PANE:-}" ]]; then
   agent_state_set "${set_args[@]}"
 fi
 
+repo_root="$(git -C "${dir:-$PWD}" rev-parse --show-toplevel 2>/dev/null || true)"
+if [[ -n "$repo_root" && -x "$repo_root/.claude/statusline/statusline.sh" ]]; then
+  translated="$(printf '%s' "$in" | jq -c '. + {session_id: (.session_id // .conversation_id // "")}' 2>/dev/null)"
+  rendered="$(printf '%s' "$translated" | sh "$repo_root/.claude/statusline/statusline.sh" 2>/dev/null || true)"
+  if [[ -n "$rendered" ]]; then
+    line1="${rendered%%$'\n'*}"
+    line2=""
+    [[ "$rendered" == *$'\n'* ]] && line2="${rendered#*$'\n'}"
+    line2="${line2%$'\n'}"
+
+    extra=""
+    if [[ -n "$ctx_pct" && "$line2" != *"Ctx:"* ]]; then
+      ctx_int="${ctx_pct%.*}"
+      if [[ "$ctx_int" =~ ^[0-9]+$ ]]; then
+        extra+=$'\033[0m | \033[90mCtx: '"${ctx_int}%"$'\033[0m'
+      fi
+    fi
+    case "${subs_count:-0}" in
+      '' | 0) ;;
+      *) extra+=$'\033[0m | \033[38;5;215m↳ '"$subs_count"$'\033[0m' ;;
+    esac
+    if [[ -n "$title" ]]; then
+      short_title="$(printf '%s' "$title" | agent_state_one_line 56)"
+      extra+=$'\033[0m | \033[97m'"$short_title"$'\033[0m'
+    fi
+    printf '%s\n%s%s\n' "$line1" "$line2" "$extra"
+    exit 0
+  fi
+fi
+
 out=""
 if [[ -n "$sid" && -f "$BOOKMARKS" ]] && grep -q "^$sid	" "$BOOKMARKS"; then
   label="$(grep -m1 "^$sid	" "$BOOKMARKS" | cut -f2)"
