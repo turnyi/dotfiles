@@ -41,6 +41,30 @@ inhibit_stop() {
   pkill -f "${INHIBIT[*]}" || true
 }
 
+physical_monitor_exists() {
+  hyprctl monitors -j | jq -e 'any(.[]; .description != "")' >/dev/null
+}
+
+stream_active() {
+  pgrep -f "${INHIBIT[*]}" >/dev/null
+}
+
+# Left in place, the invisible output takes focus and swallows every window
+# opened from a keybind. Sunshine opens its web UI only after the encoder probe,
+# and stream-start adds the output back when a client connects.
+drop_probe_output() {
+  local ip="$1"
+  for _ in {1..60}; do
+    if (: >"/dev/tcp/$ip/47990") 2>/dev/null; then
+      if physical_monitor_exists && ! stream_active; then
+        output_remove
+      fi
+      return
+    fi
+    sleep 0.5
+  done
+}
+
 # Bound to the Tailscale address only, so the stream and pairing ports are
 # never reachable from the LAN or the internet.
 serve() {
@@ -57,6 +81,7 @@ serve() {
   local suffix origins
   suffix=$(tailscale status --json | jq -r '.MagicDNSSuffix')
   origins="https://$ip:47990,https://$(hostname).$suffix:47990"
+  drop_probe_output "$ip" &
   exec sunshine "bind_address=$ip" "output_name=$OUTPUT" "file_apps=$APPS" \
     "csrf_allowed_origins=$origins"
 }
