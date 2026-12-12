@@ -194,6 +194,18 @@ if ! $DESKTOP; then
   exit 0
 fi
 
+# Desktop profiles only: on the devbox itself ~/.local/bin/devbox is the box's
+# own command, and this would overwrite it.
+echo -e "\n📦 Installing the devbox command..."
+DEVBOX_SETUP="$HOME/Projects/Centinel/centinel-v2/scripts/devbox/setup.sh"
+if [ ! -f "$DEVBOX_SETUP" ]; then
+  echo "  ⚠️  centinel-v2 is not cloned in ~/Projects/Centinel — clone it and rerun this script"
+elif bash "$DEVBOX_SETUP" "${DEVBOX_NAME:-martin}"; then
+  echo "  ✅ devbox → ${DEVBOX_NAME:-martin}"
+else
+  echo "  ⚠️  devbox setup failed — rerun: bash $DEVBOX_SETUP ${DEVBOX_NAME:-martin}"
+fi
+
 echo -e "\n🧹 Scheduling the daily disk cleanup..."
 mkdir -p "$CONFIG_DIR/systemd/user"
 for unit in disk-clean.service disk-clean.timer; do
