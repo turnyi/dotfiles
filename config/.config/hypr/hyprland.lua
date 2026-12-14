@@ -1,6 +1,6 @@
 local terminal       = "kitty"
 local browser        = "google-chrome-stable"
-local fileManager    = "superfile"
+local fileManager    = "yazi"
 local discord        = "discord"
 local menu           = "vicinae toggle"
 local music          = "Spotify"
@@ -238,7 +238,7 @@ hl.bind(mainMod .. " + N",         chrome_profile(chromeCentinel))
 hl.bind(mainMod .. " + SHIFT + N", chrome_new_tab(chromeCentinel))
 
 hl.bind(mainMod .. " + E",         focus_or_launch(fileManager))
-hl.bind(mainMod .. " + SHIFT + E", hl.dsp.exec_cmd("kitty --class superfile spf"))
+hl.bind(mainMod .. " + SHIFT + E", hl.dsp.exec_cmd("gtk-launch yazi"))
 hl.bind(mainMod .. " + W",         focus_or_launch("whatsapp"))
 hl.bind(mainMod .. " + period",        hl.dsp.exec_cmd(notificationPending))
 hl.bind(mainMod .. " + SHIFT + period", hl.dsp.exec_cmd(notificationHistory))
@@ -508,8 +508,8 @@ hl.window_rule({
 })
 
 hl.window_rule({
-  name  = "termfilechooser-popup",
-  match = { class = "^(termfilechooser)$" },
+  name  = "file-dialog-float",
+  match = { class = "^(xdg-desktop-portal-gtk)$" },
   float  = true,
   center = true,
   size   = "60% 65%",

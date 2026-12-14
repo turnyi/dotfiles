@@ -126,6 +126,7 @@ expat
 faac
 faad2
 fakeroot
+fd
 ffmpeg
 fftw
 file
@@ -1120,6 +1121,7 @@ xvidcore
 xxhash
 xz
 yasm
+yazi
 z3
 zbar
 zeromq
