@@ -1,6 +1,6 @@
 local terminal       = "kitty"
 local browser        = "google-chrome-stable"
-local fileManager    = "yazi"
+local fileManager    = "Files"
 local discord        = "discord"
 local menu           = "vicinae toggle"
 local music          = "Spotify"

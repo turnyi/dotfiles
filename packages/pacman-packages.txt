@@ -1,3 +1,4 @@
+7zip
 a52dec
 aalib
 abseil-cpp
@@ -128,6 +129,7 @@ faad2
 fakeroot
 fd
 ffmpeg
+ffmpegthumbnailer
 fftw
 file
 filesystem
@@ -983,6 +985,7 @@ starship
 startup-notification
 stow
 sudo
+sushi
 svt-av1
 svt-hevc
 swappy
