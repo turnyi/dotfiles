@@ -68,14 +68,27 @@ export EDITOR=nvim
 # fzf-tab recommended configuration.
 # Disable sort when completing `git checkout`
 zstyle ':completion:*:git-checkout:*' sort false
-# Set descriptions format to enable group support
-zstyle ':completion:*:descriptions' format '[%d]'
 # Set list-colors to enable filename colorizing
 zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
-# Preview directory's content with exa when completing cd
-zstyle ':fzf-tab:complete:cd:*' fzf-preview 'exa -1 --color=always $realpath'
 # Switch group using `,` and `.`
 zstyle ':fzf-tab:*' switch-group ',' '.'
+zstyle ':completion:*' file-sort modification
+zstyle ':completion:*:descriptions' format '%F{blue}󰉋 %d%f'
+zstyle ':fzf-tab:complete:*:*' fzf-preview '~/scripts/fzf-preview.sh ${(Q)realpath}'
+zstyle ':fzf-tab:complete:git-(checkout|switch|log|show|rebase|merge):*' fzf-preview \
+  'git log --oneline --graph --color=always --date=relative --format="%C(yellow)%h%C(reset) %C(blue)%ad%C(reset) %s" $word 2>/dev/null | head -50'
+zstyle ':fzf-tab:*' fzf-command ftb-tmux-popup
+zstyle ':fzf-tab:*' popup-min-size 140 30
+zstyle ':fzf-tab:*' fzf-pad 4
+zstyle ':fzf-tab:*' fzf-flags \
+  --tiebreak=index \
+  --layout=reverse \
+  --border=rounded --border-label=" 󰈞 complete " --border-label-pos=3 \
+  --info=inline-right --pointer="▌" --marker="┃" --prompt="  " \
+  --preview-window=right,60%,border-left,wrap \
+  --color=bg+:#161b22,fg+:#e6edf3,hl:#58a6ff,hl+:#79c0ff,border:#30363d,label:#58a6ff \
+  --color=pointer:#58a6ff,marker:#3fb950,prompt:#bc8cff,info:#848d97,header:#848d97 \
+  --bind=ctrl-/:toggle-preview,ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up
 
 # FD
 FD_OPTIONS="--follow --exclude .git --exclude node_modules"
