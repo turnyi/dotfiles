@@ -81,14 +81,14 @@ zstyle ':fzf-tab:*' fzf-command ftb-tmux-popup
 zstyle ':fzf-tab:*' popup-min-size 140 30
 zstyle ':fzf-tab:*' fzf-pad 4
 zstyle ':fzf-tab:*' fzf-flags \
-  --tiebreak=index \
-  --layout=reverse \
-  --border=rounded --border-label=" 󰈞 complete " --border-label-pos=3 \
-  --info=inline-right --pointer="▌" --marker="┃" --prompt="  " \
-  --preview-window=right,60%,border-left,wrap \
-  --color=bg+:#161b22,fg+:#e6edf3,hl:#58a6ff,hl+:#79c0ff,border:#30363d,label:#58a6ff \
-  --color=pointer:#58a6ff,marker:#3fb950,prompt:#bc8cff,info:#848d97,header:#848d97 \
-  --bind=ctrl-/:toggle-preview,ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up
+  "--tiebreak=index" \
+  "--layout=reverse" \
+  "--border=rounded" "--border-label= 󰈞 complete " "--border-label-pos=3" \
+  "--info=inline-right" "--pointer=▌" "--marker=┃" "--prompt=  " \
+  "--preview-window=right,60%,border-left,wrap" \
+  "--color=bg+:#161b22,fg+:#e6edf3,hl:#58a6ff,hl+:#79c0ff,border:#30363d,label:#58a6ff" \
+  "--color=pointer:#58a6ff,marker:#3fb950,prompt:#bc8cff,info:#848d97,header:#848d97" \
+  "--bind=ctrl-/:toggle-preview,ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up"
 
 # FD
 FD_OPTIONS="--follow --exclude .git --exclude node_modules"
