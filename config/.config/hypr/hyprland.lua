@@ -78,9 +78,10 @@ local g9 = "desc:Samsung Electric Company LC49G95T H4ZT100019"
 -- Pinned: "auto" monitors re-flow around the tablet output, which pushed the
 -- G9 out from above it as soon as TAB appeared.
 local main = { width = 5120, height = 1440 }
-local side = { width = 1920 }
 local tab = { width = 2960, height = 1848, scale = 2 }
-local sideX = math.floor((main.width - side.width) / 2)
+local tabWidth = math.floor(tab.width / tab.scale)
+local tabX = math.floor((main.width - tabWidth) / 2)
+local sideX = tabX + tabWidth
 
 hl.monitor({ output = g9, mode = "5120x1440@120", position = "0x0", scale = 1 })
 hl.monitor({
@@ -92,7 +93,7 @@ hl.monitor({
 hl.monitor({
   output   = "TAB",
   mode     = tab.width .. "x" .. tab.height .. "@120",
-  position = string.format("%dx%d", sideX + side.width, main.height),
+  position = string.format("%dx%d", tabX, main.height),
   scale    = tab.scale,
 })
 -- Headless output remote-play.sh streams over Tailscale; left of the G9 so it
