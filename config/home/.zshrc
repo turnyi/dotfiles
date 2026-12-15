@@ -81,6 +81,7 @@ zstyle ':fzf-tab:complete:git-(checkout|switch|log|show|rebase|merge):*' fzf-pre
   'git log --oneline --graph --color=always --date=relative --format="%C(yellow)%h%C(reset) %C(blue)%ad%C(reset) %s" $word 2>/dev/null | head -50'
 zstyle ':fzf-tab:*' fzf-command ftb-tmux-popup
 zstyle ':fzf-tab:*' popup-min-size 140 30
+zstyle ':fzf-tab:*' popup-smart-tab no
 zstyle ':fzf-tab:*' fzf-pad 4
 zstyle ':fzf-tab:*' fzf-flags \
   "--tiebreak=index" \

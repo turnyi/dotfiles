@@ -1,8 +1,16 @@
 # fzf-tab compares its fzf-command against the literal name "ftb-tmux-popup" to
 # decide whether to manage cursor/height itself, so the wrapper must keep that
 # name and delegate to a renamed copy of the original.
-autoload +X -Uz ftb-tmux-popup
-functions -c ftb-tmux-popup _ftb_tmux_popup_orig
+if (( ! $+functions[_ftb_tmux_popup_orig] )); then
+  autoload +X -Uz ftb-tmux-popup
+  functions -c ftb-tmux-popup _ftb_tmux_popup_orig
+fi
+
+# Upstream auto-accepts a lone candidate while drilling, which jumps a one-item
+# folder straight to the next argument; route that case through fzf instead.
+if [[ "${functions[-ftb-complete]}" == *'case $#_ftb_complist in'* ]]; then
+  functions[-ftb-complete]="${functions[-ftb-complete]/'case $#_ftb_complist in'/case \$(( _ftb_continue_last && \$#_ftb_complist == 1 ? 2 : \$#_ftb_complist )) in}"
+fi
 
 FZF_TAB_NAV_UP_FLAG="${TMPDIR:-/tmp}/fzf-tab-nav-up-$$"
 
