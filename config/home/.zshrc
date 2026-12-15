@@ -72,6 +72,8 @@ zstyle ':completion:*:git-checkout:*' sort false
 zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
 # Switch group using `,` and `.`
 zstyle ':fzf-tab:*' switch-group ',' '.'
+zstyle ':fzf-tab:*' continuous-trigger 'tab'
+zstyle ':fzf-tab:*' fzf-bindings-default 'btab:up' 'change:top' 'ctrl-space:toggle' 'bspace:backward-delete-char/eof' 'ctrl-h:backward-delete-char/eof'
 zstyle ':completion:*' file-sort modification
 zstyle ':completion:*:descriptions' format '%F{blue}󰉋 %d%f'
 zstyle ':fzf-tab:complete:*:*' fzf-preview '~/scripts/fzf-preview.sh ${(Q)realpath}'
@@ -138,6 +140,7 @@ source "$HOME/zsh/mappings.zsh"
 source "$HOME/zsh/keyring.zsh"
 source "$HOME/zsh/linear.zsh"
 source "$HOME/zsh/tmux.zsh"
+source "$HOME/zsh/fzf-tab-nav.zsh"
 
 # The next line updates PATH for the Google Cloud SDK.
 if [ -f '/Users/martinradovitzky/google-cloud-sdk/path.zsh.inc' ]; then . '/Users/martinradovitzky/google-cloud-sdk/path.zsh.inc'; fi
