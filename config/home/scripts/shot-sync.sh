@@ -4,17 +4,21 @@ PATH="/opt/homebrew/bin:$PATH"
 
 HOSTS="${SHOT_SYNC_HOSTS:-centbox turny}"
 DEST=".shots"
-RETRY_SECONDS=30
+TICKS_PER_RETRY=100
 STATE_DIR="$HOME/Library/Caches/shot-sync"
 LOG="$STATE_DIR/shot-sync.log"
 
 # A single long-lived osascript; spawning one per poll would cost a process every tick.
+# It also emits the retry heartbeat: macOS's bash 3.2 gives `read -t` the same exit
+# status on timeout as on EOF, so a timed read cannot tell a quiet pasteboard from a dead watcher.
 WATCH_PASTEBOARD='
+const TICKS_PER_RETRY = '"$TICKS_PER_RETRY"';
 ObjC.import("AppKit");
 const board = $.NSPasteboard.generalPasteboard;
 let seen = board.changeCount;
-for (;;) {
+for (let tick = 1; ; tick++) {
   delay(0.3);
+  if (tick % TICKS_PER_RETRY === 0) console.log("retry");
   if (board.changeCount === seen) continue;
   seen = board.changeCount;
   const types = ObjC.deepUnwrap(board.types) || [];
@@ -61,13 +65,9 @@ sync_all() {
 }
 
 mkdir -p "$STATE_DIR"
-osascript -l JavaScript -e "$WATCH_PASTEBOARD" 2>&1 >/dev/null | while true; do
-  status=0
-  read -r -t "$RETRY_SECONDS" _ || status=$?
-  if [ "$status" -eq 0 ]; then
+osascript -l JavaScript -e "$WATCH_PASTEBOARD" 2>&1 >/dev/null | while read -r event; do
+  if [ "$event" = "image" ]; then
     capture
-  elif [ "$status" -le 128 ]; then
-    exit 1
   fi
   sync_all
 done
