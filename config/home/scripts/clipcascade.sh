@@ -108,7 +108,7 @@ replace_default_password() {
 
 fetch_password() {
   [ -s "$PASSWORD_FILE" ] && return 0
-  (umask 077 && ssh "$SERVER_SSH" "cat .config/clipcascade/password" >"$PASSWORD_FILE")
+  (umask 077 && ssh -o ConnectTimeout=5 -o BatchMode=yes "$SERVER_SSH" "cat .config/clipcascade/password" >"$PASSWORD_FILE")
 }
 
 start_server() {
