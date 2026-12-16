@@ -292,10 +292,10 @@ rex.action{
 rex.bind("ctrl+a>/", "pane_toggle_split")   -- alt-slash: tiles horizontal/vertical
 rex.bind("ctrl+a>=", "pane.balance")        -- service mode b: balance-sizes
 
--- prefix v, as ~/.tmux.conf:103: paste the server's desktop clipboard (the one
--- ClipCascade syncs with the Mac) into the pane. clip-paste.sh runs on the
--- host over ssh and prints an image's saved path or the text; Rex then types
--- it into the pane. In a local pane it is the ordinary paste.
+-- prefix v / prefix a, as in ~/.tmux.conf: type the path of the last image
+-- copied on the Mac (shot-sync.sh ships it to the host's ~/.shots). clip-paste.sh
+-- runs on the host over ssh and prints that path, or the host's clipboard text;
+-- Rex then types it into the pane. In a local pane it is the ordinary paste.
 local function bracketed_paste(block_id)
   local m = rex.block.call(terminal, "modes", { block_id = block_id })
   for _, mode in ipairs(m and m.modes or {}) do
@@ -307,7 +307,7 @@ end
 rex.action{
   name  = "clip_paste",
   title = "Paste Server Clipboard",
-  description = "Paste the host's ClipCascade clipboard: an image is saved to ~/.shots and its path typed.",
+  description = "Type the path of the last Mac image shipped to the host's ~/.shots, else paste its clipboard.",
   args  = { host = "string?" },
   run   = function(ctx, args)
     local host = args.host or ctx.server
@@ -321,7 +321,7 @@ rex.action{
     if r == nil then error(err, 0) end
     if not r.ok then error((r.stderr:gsub("%s+$", "")), 0) end
     local data = r.stdout
-    local image = data:match("^(/[^\n]*/clip%-%d+%-%d+%.png)\n?$")
+    local image = data:match("^(/[^\n]*/%.shots/[^/\n]+%.png)\n?$")
     if image then
       data = image .. " "
     elseif bracketed_paste(ctx.block_id) then
@@ -332,6 +332,7 @@ rex.action{
   end,
 }
 rex.bind("ctrl+a>v", "clip_paste")
+rex.bind("ctrl+a>a", "clip_paste")
 
 rex.bind("ctrl+shift+h", "pane_move_side", { direction = "left" })
 rex.bind("ctrl+shift+j", "pane_move_side", { direction = "down" })
