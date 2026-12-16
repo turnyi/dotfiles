@@ -42,17 +42,26 @@ fail() {
   exit 1
 }
 
+type_path() {
+  if [ -n "$PANE" ]; then
+    tmux send-keys -t "$PANE" -l "$1 "
+  else
+    echo "$1"
+  fi
+}
+
+if [ -e "$DEST/latest.png" ]; then
+  type_path "$(readlink -f "$DEST/latest.png")"
+  exit 0
+fi
+
 types="$(clip_types 2>/dev/null)" || fail "clipboard is empty"
 
 if grep -qx "image/png" <<<"$types"; then
   mkdir -p "$DEST"
   file="$DEST/clip-$(date +%Y%m%d-%H%M%S).png"
   clip_image >"$file"
-  if [ -n "$PANE" ]; then
-    tmux send-keys -t "$PANE" -l "$file "
-  else
-    echo "$file"
-  fi
+  type_path "$file"
 elif ! grep -qE "^(UTF8_STRING|text/plain)" <<<"$types"; then
   fail "clipboard is empty"
 elif [ -n "$PANE" ]; then
