@@ -133,6 +133,10 @@
       "posthog": {
         "type": "remote",
         "url": "https://mcp.posthog.com/mcp"
+      },
+      "centinel-brain": {
+        "type": "remote",
+        "url": "http://devbox-martin.tail02a788.ts.net:8124/mcp"
       }
     }
   }
