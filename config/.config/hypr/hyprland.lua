@@ -545,6 +545,7 @@ hl.window_rule({
 -------------------
 
 hl.on("hyprland.start", function()
+  hl.exec_cmd("pidof hyprlock || hyprlock")
   hl.exec_cmd("hyprpaper")
   hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
   hl.exec_cmd("walker --gapplication-service")
