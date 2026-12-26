@@ -1,0 +1,29 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "wifi-mac",
+  "title": "Wi-Fi Manager",
+  "description": "Find, join and leave Wi-Fi networks, and measure their speed.",
+  "icon": "icon.png",
+  "author": "turnyi",
+  "license": "MIT",
+  "categories": ["System"],
+  "commands": [
+    {
+      "name": "wifi",
+      "title": "Wi-Fi",
+      "subtitle": "Networks, passwords and speed",
+      "description": "Scan for networks, connect, disconnect and test your speed",
+      "mode": "view"
+    }
+  ],
+  "scripts": {
+    "build:tinycast": "tsc --noEmit && node build-tinycast.mjs"
+  },
+  "devDependencies": {
+    "@raycast/api": "^1.80.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.2"
+  }
+}
