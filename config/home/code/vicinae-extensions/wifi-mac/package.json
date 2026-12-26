@@ -10,7 +10,7 @@
   "commands": [
     {
       "name": "wifi",
-      "title": "Wi-Fi",
+      "title": "Wi-Fi Manager",
       "subtitle": "Networks, passwords and speed",
       "description": "Scan for networks, connect, disconnect and test your speed",
       "mode": "view"
